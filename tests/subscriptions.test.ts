@@ -12,6 +12,7 @@ import {
 import type { SessionUser } from "@/server/auth/guards";
 import {
   createSubscription,
+  createSubscriptionInTransaction,
   getSubscriptionById,
   listSubscriptions,
   MAX_ACTIVE_SUBSCRIPTIONS_PER_SUBSCRIBER,
@@ -33,6 +34,7 @@ const { mockAuth, mockPrisma } = vi.hoisted(() => ({
     subscriber: {
       findUnique: vi.fn(),
     },
+    tariff: { findFirst: vi.fn() },
     subscription: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -109,6 +111,7 @@ function createMockRepository(
     withSubscriptionLock: vi.fn(async (_subscriptionId, work) => work(repository)),
     findSubscriberById: vi.fn(async () => ({ id: IDS.subscriber1, isActive: true })),
     findActiveSubscriptionForSubscriber: vi.fn(async () => null),
+    findActiveTariff: vi.fn(async () => ({ id: "tariff" })),
     findSubscriptions: vi.fn(async () => [makeSubscriptionWithContext()]),
     findSubscriptionById: vi.fn(async () => makeSubscriptionWithContext()),
     createSubscription: vi.fn(async (data: CreateSubscriptionRecordInput) =>
@@ -136,6 +139,7 @@ function createMockRepository(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockPrisma.tariff.findFirst.mockResolvedValue({ id: "tariff" });
   mockPrisma.$transaction.mockImplementation(
     async (work: (tx: typeof mockPrisma) => Promise<unknown>) => work(mockPrisma),
   );
@@ -334,6 +338,140 @@ describe("Subscription business service (subscription.service.ts)", () => {
     ).catch((err: unknown) => err);
     expect(conflictErr).toBeInstanceOf(SubscriptionConflictError);
     expect((conflictErr as SubscriptionConflictError).reason).toBe("DUPLICATE_ACTIVE_SUBSCRIPTION");
+  });
+
+  it("starts normal creation with READ COMMITTED isolation", async () => {
+    mockPrisma.$queryRaw.mockResolvedValueOnce([{ id: IDS.subscriber1 }]);
+    mockPrisma.subscriber.findUnique.mockResolvedValueOnce({ id: IDS.subscriber1, isActive: true });
+    mockPrisma.subscription.findFirst.mockResolvedValueOnce(null);
+    mockPrisma.subscription.create.mockResolvedValueOnce(makeSubscriptionWithContext());
+
+    await createSubscription(USERS.operator, {
+      subscriberId: IDS.subscriber1, amperage: 10, startDate: "2026-11-01",
+    });
+
+    expect(mockPrisma.$transaction).toHaveBeenCalledOnce();
+    expect(mockPrisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+    expect(mockPrisma.subscription.create).toHaveBeenCalledOnce();
+  });
+
+  it("uses the supplied transaction for the lock, checks, and creation without nesting", async () => {
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: IDS.subscriber1 }]),
+      subscriber: { findUnique: vi.fn().mockResolvedValue({ id: IDS.subscriber1, isActive: true }) },
+      tariff: { findFirst: vi.fn().mockResolvedValue({ id: "tariff" }) },
+      subscription: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue(makeSubscriptionWithContext()),
+      },
+    };
+    const result = await createSubscriptionInTransaction(
+      USERS.operator,
+      { subscriberId: IDS.subscriber1, amperage: 10, startDate: "2026-11-01" },
+      tx as unknown as Prisma.TransactionClient,
+    );
+
+    expect(result.id).toBe(IDS.subscription1);
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+    const [sql, lockedId] = tx.$queryRaw.mock.calls[0];
+    expect(sql.join("?")).toContain('FROM "Subscriber"');
+    expect(sql.join("?")).toContain("FOR UPDATE");
+    expect(lockedId).toBe(IDS.subscriber1);
+    expect(tx.subscriber.findUnique).toHaveBeenCalledWith({
+      where: { id: IDS.subscriber1 }, select: { id: true, isActive: true },
+    });
+    expect(tx.subscription.findFirst).toHaveBeenCalledWith({
+      where: { subscriberId: IDS.subscriber1, status: SubscriptionStatus.ACTIVE },
+      select: { id: true },
+    });
+    expect(tx.tariff.findFirst).toHaveBeenCalledWith({
+      where: { billingMonth: new Date("2026-11-01T00:00:00.000Z"), amperage: new Prisma.Decimal("10"), isActive: true },
+      select: { id: true },
+    });
+    expect(tx.subscription.create).toHaveBeenCalledOnce();
+    expect(mockPrisma.tariff.findFirst).not.toHaveBeenCalled();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.subscription.findFirst.mock.invocationCallOrder[0]);
+    expect(tx.subscription.findFirst.mock.invocationCallOrder[0]).toBeLessThan(tx.subscription.create.mock.invocationCallOrder[0]);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+    expect(mockPrisma.subscription.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.subscription.create).not.toHaveBeenCalled();
+  });
+
+  it("enforces authorization and validation before querying the supplied transaction", async () => {
+    const tx = { $queryRaw: vi.fn() };
+    const transaction = tx as unknown as Prisma.TransactionClient;
+    const valid = { subscriberId: IDS.subscriber1, amperage: 10, startDate: "2026-11-01" };
+    await expect(createSubscriptionInTransaction(null, valid, transaction)).rejects.toMatchObject({ status: 401 });
+    await expect(createSubscriptionInTransaction(USERS.reader, valid, transaction)).rejects.toMatchObject({ status: 403 });
+    await expect(createSubscriptionInTransaction(USERS.operator, { ...valid, amperage: 0 }, transaction)).rejects.toThrow();
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("propagates creation failure to the outer transaction", async () => {
+    const failure = new Error("write failed");
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: IDS.subscriber1 }]),
+      subscriber: { findUnique: vi.fn().mockResolvedValue({ id: IDS.subscriber1, isActive: true }) },
+      tariff: { findFirst: vi.fn().mockResolvedValue({ id: "tariff" }) },
+      subscription: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockRejectedValue(failure) },
+    };
+    const outerTransaction = vi.fn(async (work: (client: Prisma.TransactionClient) => Promise<unknown>) =>
+      work(tx as unknown as Prisma.TransactionClient),
+    );
+    await expect(outerTransaction((client) => createSubscriptionInTransaction(
+      USERS.operator,
+      { subscriberId: IDS.subscriber1, amperage: 10, startDate: "2026-11-01" },
+      client,
+    ))).rejects.toBe(failure);
+    expect(outerTransaction).toHaveBeenCalledOnce();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { description: "missing tariff", tariff: null },
+    { description: "inactive tariff", tariff: { billingMonth: "2026-11-01", amperage: "15.50", isActive: false } },
+    { description: "wrong billing month", tariff: { billingMonth: "2026-10-01", amperage: "15.50", isActive: true } },
+    { description: "wrong amperage", tariff: { billingMonth: "2026-11-01", amperage: "15.51", isActive: true } },
+  ])("rejects a $description without creating a subscription", async ({ tariff }) => {
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: IDS.subscriber1 }]),
+      subscriber: { findUnique: vi.fn().mockResolvedValue({ id: IDS.subscriber1, isActive: true }) },
+      subscription: { findFirst: vi.fn().mockResolvedValue(null), create: vi.fn() },
+      tariff: {
+        findFirst: vi.fn(async ({ where }: { where: { billingMonth: Date; amperage: Prisma.Decimal; isActive: boolean } }) =>
+          tariff && tariff.billingMonth === where.billingMonth.toISOString().slice(0, 10)
+            && new Prisma.Decimal(tariff.amperage).eq(where.amperage)
+            && tariff.isActive === where.isActive ? { id: "tariff" } : null),
+      },
+    };
+    await expect(createSubscriptionInTransaction(
+      USERS.operator,
+      { subscriberId: IDS.subscriber1, amperage: "15.50", startDate: "2026-11-25" },
+      tx as unknown as Prisma.TransactionClient,
+    )).rejects.toThrow("No active tariff matches the selected amperage for the subscription's starting billing month.");
+    expect(tx.tariff.findFirst).toHaveBeenCalledOnce();
+    expect(tx.subscription.create).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("passes the exact Decimal and normalized UTC month to the tariff query", async () => {
+    const repository = createMockRepository();
+    await createSubscription(USERS.operator,
+      { subscriberId: IDS.subscriber1, amperage: "15.50", startDate: "2026-11-30" },
+      { repository },
+    );
+    expect(repository.findActiveTariff).toHaveBeenCalledWith(
+      new Date("2026-11-01T00:00:00.000Z"), new Prisma.Decimal("15.50"),
+    );
+    const [, amperage] = vi.mocked(repository.findActiveTariff).mock.calls[0];
+    expect(amperage).toBeInstanceOf(Prisma.Decimal);
+    expect(amperage.eq(new Prisma.Decimal("15.5"))).toBe(true);
+    expect(repository.createSubscription).toHaveBeenCalledOnce();
   });
 
   it("updates amperage, dates, and status while enforcing cross-date bounds and single-active conflict", async () => {
