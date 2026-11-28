@@ -94,6 +94,7 @@ export interface SubscriptionRepository {
     subscriberId: string,
     excludeSubscriptionId?: string,
   ): Promise<{ id: string } | null>;
+  findActiveTariff(billingMonth: Date, amperage: Prisma.Decimal): Promise<{ id: string } | null>;
   findSubscriptions(criteria: SubscriptionListCriteria): Promise<SubscriptionWithContext[]>;
   findSubscriptionById(id: string): Promise<SubscriptionWithContext | null>;
   createSubscription(data: CreateSubscriptionRecordInput): Promise<SubscriptionWithContext>;
@@ -119,10 +120,22 @@ const SUBSCRIPTION_WITH_CONTEXT_INCLUDE = {
   },
 } as const;
 
-function makePrismaSubscriptionRepository(client: PrismaExecutor): SubscriptionRepository {
+function makePrismaSubscriptionRepository(
+  client: PrismaExecutor,
+  transactionBound = false,
+): SubscriptionRepository {
+  function inTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    if (transactionBound) {
+      return work(client as Prisma.TransactionClient);
+    }
+    return (client as PrismaClient).$transaction(work, {
+      isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+    });
+  }
+
   return {
     withSubscriberLock(subscriberId, work) {
-      return prisma.$transaction(
+      return inTransaction(
         async (tx) => {
           const rows = await tx.$queryRaw<{ id: string }[]>`
             SELECT "id" FROM "Subscriber" WHERE "id" = ${subscriberId}::uuid FOR UPDATE
@@ -130,14 +143,13 @@ function makePrismaSubscriptionRepository(client: PrismaExecutor): SubscriptionR
           if (rows.length === 0) {
             throw new SubscriptionNotFoundError("Subscriber not found.");
           }
-          return work(makePrismaSubscriptionRepository(tx));
+          return work(makePrismaSubscriptionRepository(tx, true));
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
     },
 
     withSubscriptionLock(subscriptionId, work) {
-      return prisma.$transaction(
+      return inTransaction(
         async (tx) => {
           const target = await tx.subscription.findUnique({
             where: { id: subscriptionId },
@@ -163,9 +175,8 @@ function makePrismaSubscriptionRepository(client: PrismaExecutor): SubscriptionR
             throw new SubscriptionNotFoundError("Subscription not found.");
           }
 
-          return work(makePrismaSubscriptionRepository(tx));
+          return work(makePrismaSubscriptionRepository(tx, true));
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
       );
     },
 
@@ -185,6 +196,13 @@ function makePrismaSubscriptionRepository(client: PrismaExecutor): SubscriptionR
             ? { id: { not: excludeSubscriptionId } }
             : {}),
         },
+        select: { id: true },
+      });
+    },
+
+    findActiveTariff(billingMonth, amperage) {
+      return client.tariff.findFirst({
+        where: { billingMonth, amperage, isActive: true },
         select: { id: true },
       });
     },
@@ -311,6 +329,15 @@ export async function createSubscription(
       }
     }
 
+    const billingMonth = new Date(parsed.startDate);
+    billingMonth.setUTCDate(1);
+    const tariff = await txRepo.findActiveTariff(billingMonth, parsed.amperage);
+    if (!tariff) {
+      throw new SubscriptionValidationError(
+        "No active tariff matches the selected amperage for the subscription's starting billing month.",
+      );
+    }
+
     return txRepo.createSubscription({
       subscriberId: parsed.subscriberId,
       amperage: parsed.amperage,
@@ -318,6 +345,20 @@ export async function createSubscription(
       endDate: parsed.endDate ?? null,
       status: parsed.status,
     });
+  });
+}
+
+/**
+ * Creates a subscription within the caller's interactive transaction. The caller
+ * owns the transaction and its isolation level; failures propagate to the caller.
+ */
+export function createSubscriptionInTransaction(
+  user: User,
+  input: unknown,
+  tx: Prisma.TransactionClient,
+): Promise<SubscriptionWithContext> {
+  return createSubscription(user, input, {
+    repository: makePrismaSubscriptionRepository(tx, true),
   });
 }
 
