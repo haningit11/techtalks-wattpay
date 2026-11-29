@@ -34,6 +34,7 @@ export interface StoredAuthUser {
   passwordHash: string;
   role: UserRole;
   isActive: boolean;
+  subscriberProfile?: { isActive: boolean } | null;
 }
 
 export interface AuthenticatedUser {
@@ -58,6 +59,7 @@ async function defaultFindUserByEmail(email: string): Promise<StoredAuthUser | n
       passwordHash: true,
       role: true,
       isActive: true,
+      subscriberProfile: { select: { isActive: true } },
     },
   });
 }
@@ -104,7 +106,7 @@ export async function authorizeCredentials(
 
   const passwordMatches = await comparePassword(password, user.passwordHash);
 
-  if (!passwordMatches || !user.isActive) {
+  if (!passwordMatches || !user.isActive || (user.role === "SUBSCRIBER" && !user.subscriberProfile?.isActive)) {
     logFailure({
       timestamp: new Date().toISOString(),
       email,

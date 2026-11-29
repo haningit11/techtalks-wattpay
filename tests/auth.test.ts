@@ -43,6 +43,7 @@ function makeSeedUser(role: UserRole, overrides: Partial<StoredAuthUser> = {}): 
     passwordHash: TEST_HASH,
     role,
     isActive: true,
+    subscriberProfile: role === "SUBSCRIBER" ? { isActive: true } : null,
     ...overrides,
   };
 }
@@ -276,4 +277,11 @@ describe("Login action messages", () => {
     const result = await loginAction({}, form("user@example.com", "password"));
     expect(result.error).toBe("Sign-in is temporarily unavailable. Please try again.");
   });
+});
+
+it("rejects inactive or unlinked subscriber profiles and inactive users", async () => {
+  for (const overrides of [{ subscriberProfile: null }, { subscriberProfile: { isActive: false } }, { isActive: false }]) {
+    const result = await authorizeCredentials({ email: "s@example.com", password: TEST_PASSWORD }, { findUserByEmail: async () => makeSeedUser("SUBSCRIBER", overrides), logFailure: vi.fn() });
+    expect(result).toBeNull();
+  }
 });

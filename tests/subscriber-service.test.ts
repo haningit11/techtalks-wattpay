@@ -124,7 +124,7 @@ describe("Subscriber service", () => {
 
     expect(subscriber.isActive).toBe(false);
     expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ action: "SUBSCRIBER_UPDATED" }) }),
+      expect.objectContaining({ data: expect.objectContaining({ action: "SUBSCRIBER_DEACTIVATED" }) }),
     );
   });
 });
@@ -159,4 +159,24 @@ describe("Subscriber API", () => {
     const response = await createSubscriberApi(request());
     expect(response.status).toBe(201);
   });
+});
+it("reactivates only with valid existing places and leaves linked user untouched", async () => {
+  prismaMock.subscriber.findUnique.mockResolvedValueOnce({ id: SUBSCRIBER_ID, isActive: false, buildingId: BUILDING_ID, routeId: ROUTE_ID });
+  placesExist();
+  prismaMock.subscriber.update.mockResolvedValueOnce({ id: SUBSCRIBER_ID, isActive: true });
+  await updateSubscriber(SUBSCRIBER_ID, { isActive: true }, OPERATOR_ID);
+  expect(prismaMock.subscriber.update).toHaveBeenCalledWith({ where: { id: SUBSCRIBER_ID }, data: { isActive: true } });
+  expect(prismaMock.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: "SUBSCRIBER_REACTIVATED" }) }));
+});
+
+it("rejects reactivation with a missing building or inactive route", async () => {
+  const existing = { id: SUBSCRIBER_ID, isActive: false, buildingId: BUILDING_ID, routeId: ROUTE_ID };
+  prismaMock.subscriber.findUnique.mockResolvedValueOnce(existing);
+  prismaMock.building.findUnique.mockResolvedValueOnce(null);
+  await expect(updateSubscriber(SUBSCRIBER_ID, { isActive: true }, OPERATOR_ID)).rejects.toMatchObject({ code: "INVALID" });
+  prismaMock.subscriber.findUnique.mockResolvedValueOnce(existing);
+  prismaMock.building.findUnique.mockResolvedValueOnce({ id: BUILDING_ID });
+  prismaMock.collectionRoute.findUnique.mockResolvedValueOnce({ id: ROUTE_ID, isActive: false });
+  await expect(updateSubscriber(SUBSCRIBER_ID, { isActive: true }, OPERATOR_ID)).rejects.toMatchObject({ code: "INVALID" });
+  expect(prismaMock.subscriber.update).not.toHaveBeenCalled();
 });

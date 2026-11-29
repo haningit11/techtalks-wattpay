@@ -58,14 +58,14 @@ export async function createSubscriber(data: CreateSubscriberInput, actorId: str
 
 // Also used to deactivate: { isActive: false }. Records are never deleted.
 export async function updateSubscriber(id: string, data: UpdateSubscriberInput, actorId: string) {
-  await getSubscriber(id); // NOT_FOUND if it doesn't exist
-  await checkPlace(data.buildingId, data.routeId);
+  const existing = await getSubscriber(id); // NOT_FOUND if it doesn't exist
+  await checkPlace(data.buildingId ?? (data.isActive === true ? existing.buildingId : undefined), data.routeId ?? (data.isActive === true ? existing.routeId : undefined));
   return prisma.$transaction(async (tx) => {
     const subscriber = await tx.subscriber.update({ where: { id }, data });
     await tx.auditLog.create({
       data: {
         userId: actorId,
-        action: "SUBSCRIBER_UPDATED",
+        action: data.isActive === true && !existing.isActive ? "SUBSCRIBER_REACTIVATED" : data.isActive === false && existing.isActive ? "SUBSCRIBER_DEACTIVATED" : "SUBSCRIBER_UPDATED",
         entityType: "Subscriber",
         entityId: id,
         newValue: data,
