@@ -26,9 +26,9 @@ export async function requirePermission(action: Action) {
   // Fresh account check (TDD 6.2 #5): a deactivated user loses access immediately
   const user = await prisma.user.findUnique({
     where: { id: sessionUser.id },
-    select: { id: true, role: true, isActive: true },
+    select: { id: true, role: true, isActive: true, subscriberProfile: { select: { isActive: true } } },
   });
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || (user.role === "SUBSCRIBER" && !user.subscriberProfile?.isActive)) {
     throw new HttpError(401, "UNAUTHENTICATED", "Please sign in.");
   }
 
