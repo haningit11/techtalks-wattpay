@@ -29,6 +29,8 @@ function errorCode(error: unknown) {
 
 type SkipReason =
   | "NO_READING"
+  | "WRONG_MONTH"
+  | "OUTSIDE_SERVICE_PERIOD"
   | "READING_FLAGGED"
   | "NOT_BILLABLE"
   | "INVALID_VALUES"
@@ -57,6 +59,17 @@ async function billOneReading(tx: Tx, readingId: string, month: string, actorId:
     include: { subscription: true },
   });
   if (!reading) return { kind: "skipped", reason: "NOT_BILLABLE" };
+  // The reading must belong to the requested billing month
+  if (reading.billingMonth.getTime() !== billingMonth.getTime()) {
+    return { kind: "skipped", reason: "WRONG_MONTH" };
+  }
+
+  // The subscription must have been running during this month:
+  // started on or before its last day, and not ended before its first day
+  const { startDate, endDate } = reading.subscription;
+  if (startDate > lastDayOfMonth(month) || (endDate !== null && endDate < billingMonth)) {
+    return { kind: "skipped", reason: "OUTSIDE_SERVICE_PERIOD" };
+  }
 
   // 1. Never bill twice
   const existing = await tx.bill.findFirst({
@@ -148,7 +161,7 @@ export async function generateMonthlyBills(month: string, actorId: string): Prom
     },
     select: { id: true },
   });
-  
+
   for (const subscription of activeSubscriptions) {
     if (!withReading.has(subscription.id)) {
       summary.skipped.push({ subscriptionId: subscription.id, reason: "NO_READING" });

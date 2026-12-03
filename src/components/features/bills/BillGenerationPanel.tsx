@@ -14,6 +14,8 @@ type Summary = {
 // Plain-English explanation for each skip reason
 const REASON_LABEL: Record<string, string> = {
   NO_READING: "No reading submitted for this month",
+  WRONG_MONTH: "Reading belongs to a different month",
+  OUTSIDE_SERVICE_PERIOD: "Subscription was not active during this month",
   READING_FLAGGED: "Reading still flagged (resolve it first)",
   NOT_BILLABLE: "Baseline or non-billable reading",
   INVALID_VALUES: "Reading values missing or invalid",

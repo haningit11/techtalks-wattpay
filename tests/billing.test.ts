@@ -45,11 +45,16 @@ function reading(overrides: Record<string, unknown> = {}) {
   return {
     id: "r1",
     subscriptionId: SUB_ID,
+    billingMonth: new Date("2026-11-01T00:00:00.000Z"),
     status: "ACCEPTED",
     previousReadingValue: D("2000.000"),
     submittedValue: D("2080.000"),
     approvedValue: null as Prisma.Decimal | null,
-    subscription: { amperage: D("5.00") },
+    subscription: {
+      amperage: D("5.00"),
+      startDate: new Date("2026-01-01T00:00:00.000Z"),
+      endDate: null as Date | null,
+    },
     ...overrides,
   };
 }
@@ -193,6 +198,50 @@ describe("Bill generation", () => {
         },
       }),
     );
+  });
+
+  it("does not bill a subscription whose service ended before the month", async () => {
+    useReadings(
+      reading({
+        subscription: {
+          amperage: D("5.00"),
+          startDate: new Date("2026-01-01T00:00:00.000Z"),
+          endDate: new Date("2026-10-31T00:00:00.000Z"),
+        },
+      }),
+    );
+
+    const summary = await generateMonthlyBills("2026-11-01", OPERATOR_ID);
+
+    expect(summary.skipped).toEqual([{ subscriptionId: SUB_ID, reason: "OUTSIDE_SERVICE_PERIOD" }]);
+    expect(prismaMock.bill.create).not.toHaveBeenCalled();
+  });
+
+  it("still bills a subscription that ended after the month (historical billing)", async () => {
+    useReadings(
+      reading({
+        subscription: {
+          amperage: D("5.00"),
+          startDate: new Date("2026-01-01T00:00:00.000Z"),
+          endDate: new Date("2026-12-15T00:00:00.000Z"),
+        },
+      }),
+    );
+    prismaMock.tariff.findFirst.mockResolvedValueOnce(tariff);
+    prismaMock.bill.create.mockResolvedValueOnce({ id: BILL_ID });
+
+    const summary = await generateMonthlyBills("2026-11-01", OPERATOR_ID);
+
+    expect(summary.created).toEqual([{ billId: BILL_ID, subscriptionId: SUB_ID }]);
+  });
+
+  it("does not bill a reading from a different month", async () => {
+    useReadings(reading({ billingMonth: new Date("2026-10-01T00:00:00.000Z") }));
+
+    const summary = await generateMonthlyBills("2026-11-01", OPERATOR_ID);
+
+    expect(summary.skipped).toEqual([{ subscriptionId: SUB_ID, reason: "WRONG_MONTH" }]);
+    expect(prismaMock.bill.create).not.toHaveBeenCalled();
   });
 
   it("reports NO_TARIFF when no tariff matches", async () => {
