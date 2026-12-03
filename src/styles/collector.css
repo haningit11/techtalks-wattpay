@@ -1,7 +1,6 @@
 
 /* =========================================================
    WATTPAY — PAYMENT COLLECTOR WORKSPACE
-   Theme: Navy + Blue + Teal
    Uses global design tokens from globals.css
 ========================================================= */
 
@@ -13,33 +12,20 @@
 .collector-page {
   min-height: 100vh;
   color: var(--color-text);
-
   font-family: var(--font-sans);
-
-
   background: var(--color-background);
-  font-family: var(--font-sans);
 }
-
-/* =========================================================
-   NAVBAR — SOLID NAVY
-========================================================= */
 
 .collector-page > header {
   position: sticky;
   top: 0;
   z-index: 50;
-
   background: var(--color-primary);
   color: var(--color-text-inverse);
-
   border-bottom: 1px solid var(--color-primary-light);
   box-shadow: var(--shadow-md);
-
-  backdrop-filter: none;
 }
 
-/* Navbar text and icons */
 .collector-page > header h1,
 .collector-page > header h2,
 .collector-page > header h3,
@@ -50,7 +36,6 @@
   color: inherit;
 }
 
-/* Navbar links */
 .collector-page > header a {
   text-decoration: none;
   transition: opacity var(--transition-fast);
@@ -60,7 +45,6 @@
   opacity: 0.8;
 }
 
-/* Keep the online indicator readable */
 .collector-page > header .collector-online-indicator {
   border-color: var(--color-success-border);
   background: var(--color-success-bg);
@@ -71,7 +55,6 @@
   background: var(--color-success);
 }
 
-/* Navbar buttons */
 .collector-page > header button {
   color: var(--color-text-inverse);
 }
@@ -143,7 +126,6 @@
   border-radius: var(--radius-xl);
   background: var(--color-surface);
   box-shadow: var(--shadow-sm);
-
   transition:
     transform var(--transition-normal),
     border-color var(--transition-normal),
@@ -326,15 +308,12 @@
   justify-content: space-between;
   gap: var(--spacing-3);
   padding: var(--spacing-4);
-
   border: 1px solid transparent;
   border-left: 3px solid transparent;
   border-radius: var(--radius-lg);
-
   background: var(--color-surface);
   color: var(--color-text);
   text-align: left;
-
   transition:
     background var(--transition-normal),
     border-color var(--transition-normal),
@@ -399,10 +378,8 @@
   min-width: 155px;
   flex-direction: column;
   gap: var(--spacing-2);
-
-  border: 1px solid var(--color-teal-border, var(--color-border));
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-
   background: var(--color-teal-light);
   padding: var(--spacing-3) var(--spacing-4);
 }
@@ -432,16 +409,12 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-3);
-
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-
   background: var(--color-surface);
   padding: var(--spacing-3);
-
   color: var(--color-text);
   text-align: left;
-
   transition:
     border-color var(--transition-normal),
     background var(--transition-normal),
@@ -477,10 +450,8 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-
   border: 1px solid var(--color-info-bg);
   border-radius: var(--radius-lg);
-
   background: var(--color-blue-light);
   color: var(--color-blue);
 }
@@ -502,6 +473,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.collector-bill-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+  transform: none;
+  box-shadow: none;
+}
+
+.collector-bill-row:disabled:hover {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+}
+
 
 /* =========================================================
    9. PAYMENT SUMMARY
@@ -511,10 +494,8 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--spacing-3);
-
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
-
   background: var(--color-surface-secondary);
   padding: var(--spacing-4);
 }
@@ -542,20 +523,18 @@
 
 .collector-payment-summary__balance {
   grid-column: 1 / -1;
-
   border: 1px solid var(--color-success-border);
   border-radius: var(--radius-lg);
-
   background: var(--color-teal-light);
   padding: var(--spacing-3);
 }
 
-.collector-payment-summary__balance span {
+.collector-payment-summary__balance span,
+.collector-payment-summary__balance strong {
   color: var(--color-teal);
 }
 
 .collector-payment-summary__balance strong {
-  color: var(--color-teal);
   font-size: var(--text-2xl);
   letter-spacing: -0.025em;
 }
@@ -621,13 +600,10 @@
   display: flex;
   align-items: center;
   gap: var(--spacing-3);
-
   border: 1px solid var(--color-success-border);
   border-radius: var(--radius-lg);
-
   background: var(--color-success-bg);
   padding: var(--spacing-4);
-
   color: var(--color-success);
 }
 
@@ -650,7 +626,6 @@
   align-items: center;
   gap: var(--spacing-3);
   padding: var(--spacing-3) var(--spacing-1);
-
   transition:
     background var(--transition-fast),
     padding var(--transition-fast);
@@ -668,10 +643,8 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-
   border: 1px solid var(--color-success-border);
   border-radius: var(--radius-full);
-
   background: var(--color-success-bg);
   color: var(--color-success);
 }
@@ -696,10 +669,8 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-
   border: 1px solid var(--color-success-border);
   border-radius: var(--radius-xl);
-
   background: var(--color-success-bg);
   color: var(--color-success);
 }
@@ -708,10 +679,8 @@
   position: relative;
   overflow: hidden;
   margin-block: var(--spacing-5);
-
   border: 1px solid var(--color-success-border);
   border-radius: var(--radius-xl);
-
   background:
     radial-gradient(
       circle at 100% 0%,
@@ -719,9 +688,7 @@
       transparent 10rem
     ),
     var(--color-teal-light);
-
   padding: var(--spacing-6);
-
   color: var(--color-teal);
   font-size: var(--text-3xl);
   font-weight: var(--font-bold);
@@ -740,7 +707,6 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--spacing-3);
-
   border-bottom: 1px solid var(--color-border);
   padding-block: var(--spacing-3);
 }
@@ -774,95 +740,7 @@
 
 
 /* =========================================================
-   16. RESPONSIVE DESIGN
-========================================================= */
-
-@media (max-width: 1024px) {
-  .collector-stat-card .wp-card-body {
-    padding: var(--spacing-4);
-  }
-}
-
-@media (max-width: 640px) {
-  .collector-online-indicator {
-    gap: var(--spacing-1);
-    padding: var(--spacing-2);
-  }
-
-  .collector-subscriber-row {
-    min-height: 82px;
-    gap: var(--spacing-2);
-    padding: var(--spacing-3);
-  }
-
-  .collector-account-balance {
-    width: 100%;
-    min-width: 0;
-  }
-
-  .collector-payment-summary {
-    gap: var(--spacing-2);
-    padding: var(--spacing-3);
-  }
-
-  .collector-payment-history-row {
-    flex-wrap: wrap;
-  }
-
-  .collector-payment-history-row > button {
-    margin-left: auto;
-  }
-
-  .collector-receipt-amount {
-    padding: var(--spacing-5);
-    font-size: var(--text-2xl);
-  }
-
-  .collector-receipt-details > div {
-    gap: var(--spacing-2);
-  }
-}
-
-@media (max-width: 380px) {
-  .collector-payment-summary {
-    grid-template-columns: 1fr;
-  }
-
-  .collector-payment-summary__balance {
-    grid-column: auto;
-  }
-
-  .collector-bill-row {
-    gap: var(--spacing-2);
-    padding: var(--spacing-2);
-  }
-}
-
-
-/* =========================================================
-   17. ACCESSIBILITY AND REDUCED MOTION
-========================================================= */
-
-.collector-subscriber-row:focus-visible,
-.collector-bill-row:focus-visible,
-.collector-filter-row button:focus-visible {
-  outline: 2px solid var(--color-blue);
-  outline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .collector-page *,
-  .collector-page *::before,
-  .collector-page *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-
-/* =========================================================
-   ROUTE SELECTION
+   16. ROUTE SELECTION
 ========================================================= */
 
 .collector-route-card {
@@ -929,22 +807,15 @@
   font-weight: var(--font-semibold);
 }
 
-@media (max-width: 380px) {
-  .collector-route-card {
-    padding: var(--spacing-3);
-  }
-}
+
 /* =========================================================
-   18. RESPONSIVE LAYOUT — TABLET
+   17. RESPONSIVE LAYOUT — TABLET
 ========================================================= */
 
 @media (max-width: 1024px) {
-  .collector-page main {
-    width: 100%;
-    min-width: 0;
-  }
-
+  .collector-page main,
   .collector-page main > * {
+    width: 100%;
     min-width: 0;
   }
 
@@ -960,14 +831,313 @@
     gap: var(--spacing-2);
   }
 }
+/* =========================================================
+   LARGE SCREENS — DESKTOP AND WIDE MONITORS
+========================================================= */
 
 
 /* =========================================================
-   19. RESPONSIVE LAYOUT — MOBILE
+   LARGE SCREENS — ENHANCED DESKTOP EXPERIENCE
+========================================================= */
+
+@media (min-width: 1280px) {
+
+  /* Give the dashboard more usable width */
+  .collector-page > main {
+    width: 100%;
+    max-width: 1840px;
+    padding-inline: clamp(2rem, 3vw, 3.5rem);
+    margin-inline: auto;
+    gap: 2.5rem;
+  }
+
+  /* Header */
+  .collector-page > header h1 {
+    font-size: 1.25rem;
+  }
+
+  .collector-page > header {
+    min-height: 76px;
+  }
+
+  /* Page heading */
+  .collector-page main > section:first-child h2 {
+    font-size: clamp(2rem, 2vw, 2.5rem);
+    line-height: 1.2;
+  }
+
+  .collector-page main > section:first-child p {
+    max-width: 800px;
+    font-size: 1.125rem;
+    line-height: 1.8;
+  }
+
+  /* Summary cards */
+  .collector-stat-card {
+    min-height: 190px;
+  }
+
+  .collector-stat-card .wp-card-body {
+    height: 100%;
+    padding: 2rem;
+  }
+
+  .collector-stat-card p.text-sm {
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  .collector-stat-card p.text-2xl {
+    font-size: clamp(2.25rem, 2.4vw, 3rem);
+    line-height: 1.2;
+  }
+
+  .collector-stat-card p.text-xs {
+    font-size: 0.9rem;
+    line-height: 1.6;
+  }
+
+  .collector-stat-icon {
+    width: 60px;
+    height: 60px;
+  }
+
+  .collector-stat-icon svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .collector-stat-card::before {
+    width: 145px;
+    height: 145px;
+  }
+
+  /* Route selection cards */
+  .collector-route-card {
+    min-height: 230px;
+    padding: 1.75rem;
+  }
+
+  .collector-route-icon {
+    width: 54px;
+    height: 54px;
+  }
+
+  .collector-route-icon svg {
+    width: 25px;
+    height: 25px;
+  }
+
+  .collector-route-card > div:nth-child(2) > p:first-child {
+    font-size: 1.25rem;
+  }
+
+  .collector-route-card > div:nth-child(2) > p:last-child {
+    font-size: 0.95rem;
+  }
+
+  .collector-route-card > div:last-child p.text-xs {
+    font-size: 0.9rem;
+  }
+
+  .collector-route-card > div:last-child p.text-lg {
+    font-size: 1.5rem;
+  }
+
+  .collector-route-card > div:last-child p.text-sm {
+    font-size: 1.125rem;
+  }
+
+  /* Main workspace cards */
+  .collector-page .wp-card-header {
+    padding: 1.5rem 1.75rem;
+  }
+
+  .collector-page .wp-card-header h3 {
+    font-size: 1.25rem;
+  }
+
+  .collector-page .wp-card-body {
+    padding: 1.75rem;
+  }
+
+  /* Subscriber rows */
+  .collector-subscriber-row {
+    min-height: 108px;
+    padding: 1.25rem;
+    gap: 1rem;
+  }
+
+  .collector-subscriber-row p {
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  .collector-account-balance {
+    min-width: 180px;
+    padding: 1rem 1.25rem;
+  }
+
+  .collector-account-balance span {
+    font-size: 0.9rem;
+  }
+
+  .collector-account-balance strong {
+    font-size: 1.75rem;
+  }
+
+  /* Bill rows */
+  .collector-bill-row {
+    min-height: 82px;
+    padding: 1rem 1.25rem;
+    gap: 1rem;
+  }
+
+  .collector-bill-icon {
+    width: 50px;
+    height: 50px;
+  }
+
+  /* Payment summary */
+  .collector-payment-summary {
+    gap: 1.25rem;
+    padding: 1.5rem;
+  }
+
+  .collector-payment-summary span {
+    font-size: 0.9rem;
+  }
+
+  .collector-payment-summary strong {
+    font-size: 1.125rem;
+  }
+
+  .collector-payment-summary__balance strong {
+    font-size: 2rem;
+  }
+
+  /* Payment form */
+  .collector-page .wp-label {
+    font-size: 1rem;
+  }
+
+  .collector-page .wp-input-wrapper,
+  .collector-page select.wp-input {
+    min-height: 52px;
+    font-size: 1rem;
+  }
+
+  /* Payment history */
+  .collector-payment-history-row {
+    padding-block: 1rem;
+    gap: 1rem;
+  }
+
+  .collector-payment-history-icon {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+/* Extra-wide monitors */
+@media (min-width: 1600px) {
+  .collector-page > main {
+    max-width: 1920px;
+    gap: 3rem;
+  }
+
+  .collector-stat-card {
+    min-height: 215px;
+  }
+
+  .collector-stat-card .wp-card-body {
+    padding: 2.25rem;
+  }
+
+  .collector-route-card {
+    min-height: 250px;
+    padding: 2rem;
+  }
+
+  .collector-page .wp-card-header {
+    padding: 1.75rem 2rem;
+  }
+
+  .collector-page .wp-card-body {
+    padding: 2rem;
+  }
+}
+/* =========================================================
+   DESKTOP — HIGHER READABILITY
+========================================================= */
+
+@media (min-width: 1025px) {
+  .collector-page {
+    font-size: 17px;
+  }
+
+  .collector-page main > section:first-child h2 {
+    font-size: 2.5rem;
+  }
+
+  .collector-page main > section:first-child p {
+    font-size: 1.2rem;
+    line-height: 1.8;
+  }
+
+  .collector-stat-card {
+    min-height: 220px;
+  }
+
+  .collector-stat-card .wp-card-body {
+    padding: 2rem;
+  }
+
+  .collector-stat-card p.text-sm {
+    font-size: 1.1rem;
+  }
+
+  .collector-stat-card p.text-2xl {
+    font-size: 3rem;
+  }
+
+  .collector-stat-card p.text-xs {
+    font-size: 1rem;
+  }
+
+  .collector-route-card {
+    min-height: 250px;
+    padding: 2rem;
+  }
+
+  .collector-page .wp-card-header h3 {
+    font-size: 1.4rem;
+  }
+
+  .collector-subscriber-row p {
+    font-size: 1.1rem;
+  }
+
+  .collector-bill-row {
+    padding: 1.25rem;
+  }
+
+  .collector-page .wp-label {
+    font-size: 1.05rem;
+  }
+
+  .collector-page .wp-input-wrapper,
+  .collector-page select.wp-input {
+    min-height: 54px;
+    font-size: 1.05rem;
+  }
+}
+
+/* =========================================================
+   18. RESPONSIVE LAYOUT — MOBILE
 ========================================================= */
 
 @media (max-width: 768px) {
-  /* Prevent horizontal scrolling */
   .collector-page {
     width: 100%;
     min-width: 0;
@@ -983,7 +1153,6 @@
     margin-bottom: var(--spacing-4);
   }
 
-  /* Navbar */
   .collector-page > header {
     position: sticky;
     top: 0;
@@ -996,17 +1165,15 @@
     gap: var(--spacing-2);
   }
 
-  /* Headings */
   .collector-page main h2 {
-    font-size: clamp(1.35rem, 5vw, 1.75rem);
-    line-height: 1.25;
+    font-size: clamp(var(--text-xl), 5vw, var(--text-2xl));
+    line-height: var(--line-height-tight);
   }
 
   .collector-page main h3 {
     overflow-wrap: anywhere;
   }
 
-  /* Summary cards */
   .collector-stat-card {
     min-width: 0;
   }
@@ -1020,30 +1187,25 @@
     height: 40px;
   }
 
-  /* Route cards */
-  .collector-route-card {
-    min-width: 0;
-    padding: var(--spacing-3);
-  }
-
+  .collector-route-card,
   .collector-route-card > div {
     min-width: 0;
   }
 
-  /* Search and filters */
-  .collector-filter-row {
+  .collector-route-card {
+    padding: var(--spacing-3);
+  }
+
+  .collector-filter-row,
+  .collector-search {
     width: 100%;
+    min-width: 0;
   }
 
   .collector-filter-row button {
     min-height: 40px;
   }
 
-  .collector-search {
-    min-width: 0;
-  }
-
-  /* Subscriber rows */
   .collector-subscriber-row {
     min-width: 0;
     align-items: flex-start;
@@ -1059,35 +1221,31 @@
     overflow-wrap: anywhere;
   }
 
-  /* Account overview */
   .collector-account-balance {
     width: 100%;
     min-width: 0;
   }
 
-  /* Bill rows */
-  .collector-bill-row {
-    min-width: 0;
-    align-items: flex-start;
-  }
-
+  .collector-bill-row,
   .collector-bill-row > div {
     min-width: 0;
   }
 
-  /* Payment form */
+  .collector-bill-row {
+    align-items: flex-start;
+  }
+
   .collector-page input,
   .collector-page select,
   .collector-page textarea {
     max-width: 100%;
-    font-size: 16px;
+    font-size: var(--text-base);
   }
 
   .collector-page form button {
     min-height: 44px;
   }
 
-  /* Payment history */
   .collector-payment-history-row {
     min-width: 0;
     flex-wrap: wrap;
@@ -1097,7 +1255,6 @@
     flex: 1;
   }
 
-  /* Receipt */
   .collector-receipt-amount {
     padding: var(--spacing-4);
     font-size: var(--text-2xl);
@@ -1110,7 +1267,7 @@
 
 
 /* =========================================================
-   20. SMALL MOBILE SCREENS
+   19. SMALL MOBILE SCREENS
 ========================================================= */
 
 @media (max-width: 480px) {
@@ -1118,7 +1275,6 @@
     padding-inline: var(--spacing-2);
   }
 
-  /* Compact navbar */
   .collector-page > header {
     padding-inline: var(--spacing-2);
   }
@@ -1128,11 +1284,10 @@
   }
 
   .collector-online-indicator {
-    padding: 6px 8px;
-    font-size: 11px;
+    padding: var(--spacing-2);
+    font-size: var(--text-xs);
   }
 
-  /* Summary cards */
   .collector-stat-card .wp-card-body {
     padding: var(--spacing-3);
   }
@@ -1143,7 +1298,6 @@
     border-radius: var(--radius-md);
   }
 
-  /* Route cards */
   .collector-route-card {
     padding: var(--spacing-3);
   }
@@ -1153,7 +1307,6 @@
     height: 36px;
   }
 
-  /* Subscriber list */
   .collector-subscriber-row {
     gap: var(--spacing-2);
     padding: var(--spacing-3);
@@ -1167,19 +1320,16 @@
     min-width: 0;
   }
 
-  /* Payment summary */
   .collector-payment-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--spacing-2);
     padding: var(--spacing-3);
   }
 
-  /* Buttons and filters */
   .collector-filter-row button {
     flex: 1 1 auto;
   }
 
-  /* Receipt */
   .collector-receipt-details strong {
     max-width: 55%;
   }
@@ -1187,7 +1337,7 @@
 
 
 /* =========================================================
-   21. EXTRA SMALL SCREENS
+   20. EXTRA SMALL SCREENS
 ========================================================= */
 
 @media (max-width: 380px) {
@@ -1215,6 +1365,10 @@
     padding: var(--spacing-2);
   }
 
+  .collector-route-card {
+    padding: var(--spacing-3);
+  }
+
   .collector-receipt-amount {
     font-size: var(--text-xl);
   }
@@ -1222,7 +1376,7 @@
 
 
 /* =========================================================
-   22. TOUCH AND ACCESSIBILITY
+   21. TOUCH AND ACCESSIBILITY
 ========================================================= */
 
 @media (hover: none) {
@@ -1242,7 +1396,123 @@
 }
 
 .collector-page button:focus-visible,
-.collector-page a:focus-visible {
+.collector-page a:focus-visible,
+.collector-subscriber-row:focus-visible,
+.collector-bill-row:focus-visible,
+.collector-filter-row button:focus-visible {
   outline: 2px solid var(--color-teal);
   outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collector-page *,
+  .collector-page *::before,
+  .collector-page *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* =========================================================
+   22. RECEIPT PRINT
+   Print colors are intentionally fixed for paper readability.
+========================================================= */
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  .collector-receipt-print,
+  .collector-receipt-print * {
+    visibility: visible !important;
+  }
+
+  .collector-receipt-print {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: var(--spacing-6) !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+    box-shadow: none !important;
+  }
+
+  .collector-receipt-print * {
+    color: #111827 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  .collector-receipt-details > div {
+    border-bottom-color: #d1d5db !important;
+  }
+
+  .collector-receipt-amount {
+    background: #f0fdfa !important;
+    border-color: #99f6e4 !important;
+    color: #115e59 !important;
+  }
+
+  @page {
+    size: auto;
+    margin: 12mm;
+  }
+}
+/* =========================================================
+   DESKTOP — ROUTE AND PROGRESS TEXT READABILITY
+========================================================= */
+
+@media (min-width: 1025px) {
+
+  /* General page descriptions */
+  .collector-page main > section:first-child p,
+  .collector-page main > section p {
+    font-size: 1.25rem;
+    line-height: 1.8;
+  }
+
+  /* Route section headings */
+  .collector-page main h3 {
+    font-size: 1.5rem;
+    line-height: 1.4;
+  }
+
+  /* Route card text */
+  .collector-page .collector-route-card p {
+    font-size: 1.15rem;
+    line-height: 1.6;
+  }
+
+  /* Route names */
+  .collector-page .collector-route-card p:first-child {
+    font-size: 1.4rem;
+    font-weight: 700;
+  }
+
+  /* Progress descriptions and labels */
+  .collector-page .collector-payment-summary span {
+    font-size: 1.1rem;
+    line-height: 1.6;
+  }
+
+  /* Progress values */
+  .collector-page .collector-payment-summary strong {
+    font-size: 1.5rem;
+  }
+
+  .collector-page .collector-payment-summary__balance strong {
+    font-size: 2.25rem;
+  }
+
+  /* Small supporting text */
+  .collector-page .text-xs {
+    font-size: 1rem;
+    line-height: 1.6;
+  }
 }

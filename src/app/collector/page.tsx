@@ -8,8 +8,6 @@ import {
   Wallet,
   Receipt,
   CheckCircle2,
-  Clock3,
-  CreditCard,
   ArrowDownLeft,
   FileText,
   MapPin,
@@ -20,6 +18,18 @@ import {
 
 import "@/styles/collector.css";
 
+import PaymentForm from "@/components/features/payments/PaymentForm";
+
+import BillSelection, {
+  type CollectorBill,
+  type BillStatus,
+} from "@/components/features/payments/BillSelection";
+
+import PaymentHistory, {
+  type PaymentHistoryRecord,
+} from "@/components/features/payments/PaymentHistory";
+
+import ReceiptDetails from "@/components/features/payments/ReceiptDetails";
 import Avatar from "@/ui/components/data-display/Avatar";
 import {
   Card,
@@ -29,10 +39,8 @@ import {
 
 import Button from "@/ui/components/actions/Button";
 import Input from "@/ui/components/forms/Input";
-import Alert from "@/ui/components/feedback/Alert";
 import StatusBadge from "@/ui/components/feedback/StatusBadge";
 import EmptyState from "@/ui/components/feedback/EmptyState";
-import Modal from "@/ui/components/overlays/Modal";
 
 /* =========================================================
    TYPES
@@ -71,6 +79,12 @@ type Payment = {
   amount: number;
   date: string;
   method: "Cash" | "Other";
+  remainingBalance?: number;
+};
+
+type CollectorPaymentHistoryRecord = PaymentHistoryRecord & {
+  subscriberId: string;
+  remainingBalance?: number;
 };
 
 type PaymentMethod = "Cash" | "Other";
@@ -212,8 +226,16 @@ const initialPayments: Payment[] = [
    HELPERS
 ========================================================= */
 
-function formatMoney(amount: number) {
-  return `$${amount.toFixed(2)}`;
+function formatMoney(
+  amount: string | number,
+  currency = "USD"
+) {
+  const numericAmount = Number(amount);
+
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+  }).format(Number.isFinite(numericAmount) ? numericAmount : 0);
 }
 
 function formatDate(date: string) {
@@ -237,7 +259,7 @@ function getBillBalance(bill: Bill) {
   return Math.max(bill.total - bill.paid, 0);
 }
 
-function getBillStatus(bill: Bill) {
+function getBillStatus(bill: Bill): BillStatus {
   const balance = getBillBalance(bill);
 
   if (balance === 0) return "PAID";
@@ -325,6 +347,8 @@ export default function CollectorPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] =
     useState<PaymentMethod>("Cash");
+  const [notes, setNotes] = useState("");
+  const isSubmitting = false;
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<
@@ -332,7 +356,7 @@ export default function CollectorPage() {
   >("");
 
   const [receiptPayment, setReceiptPayment] =
-    useState<Payment | null>(null);
+    useState<CollectorPaymentHistoryRecord | null>(null);
 
   /* =========================================================
      SELECTED DATA
@@ -352,6 +376,18 @@ export default function CollectorPage() {
       bill.subscriberId === selectedSubscriberId
   );
 
+  const receiptBill = receiptPayment
+    ? bills.find((bill) => bill.id === receiptPayment.billId)
+    : undefined;
+
+  const receiptBillDetails = receiptBill
+    ? {
+        billingMonth: receiptBill.period,
+        totalAmount: receiptBill.total,
+        currency: "USD",
+      }
+    : undefined;
+
   const routeSubscribers = subscribers.filter(
     (subscriber) => subscriber.routeId === selectedRouteId
   );
@@ -360,11 +396,38 @@ export default function CollectorPage() {
     (bill) => bill.subscriberId === selectedSubscriberId
   );
 
-  const subscriberPayments = payments
+  const subscriberCollectorBills: CollectorBill[] =
+    subscriberBills.map((bill) => ({
+      id: bill.id,
+      billingMonth: bill.period,
+      subscriberName: selectedSubscriber?.name ?? "",
+      routeName:
+        routes.find(
+          (route) => route.id === selectedSubscriber?.routeId
+        )?.name ?? "",
+      totalAmount: bill.total,
+      paidTotal: bill.paid,
+      remainingBalance: getBillBalance(bill),
+      currency: "USD",
+      status: getBillStatus(bill),
+    }));
+
+  const subscriberPayments: CollectorPaymentHistoryRecord[] = payments
     .filter(
       (payment) => payment.subscriberId === selectedSubscriberId
     )
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((payment) => ({
+      id: payment.id,
+      subscriberId: payment.subscriberId,
+      billId: payment.billId,
+      amount: payment.amount,
+      currency: "USD",
+      paymentDate: payment.date,
+      receiptNumber: payment.id,
+      notes: null,
+      remainingBalance: payment.remainingBalance,
+    }));
 
   /* =========================================================
      ROUTE STATISTICS
@@ -504,15 +567,13 @@ export default function CollectorPage() {
         )
       : [];
 
-    const firstUnpaidBill = nextBills.find(
+    const firstCollectableBill = nextBills.find(
       (bill) => getBillBalance(bill) > 0
     );
 
     setSelectedRouteId(routeId);
     setSelectedSubscriberId(firstSubscriber?.id ?? "");
-    setSelectedBillId(
-      firstUnpaidBill?.id ?? nextBills[0]?.id ?? ""
-    );
+    setSelectedBillId(firstCollectableBill?.id ?? "");
 
     setSearch("");
     setFilter("all");
@@ -525,20 +586,22 @@ export default function CollectorPage() {
       (bill) => bill.subscriberId === subscriberId
     );
 
-    const firstUnpaidBill = nextSubscriberBills.find(
+    const firstCollectableBill = nextSubscriberBills.find(
       (bill) => getBillBalance(bill) > 0
     );
 
     setSelectedSubscriberId(subscriberId);
-    setSelectedBillId(
-      firstUnpaidBill?.id ?? nextSubscriberBills[0]?.id ?? ""
-    );
+    setSelectedBillId(firstCollectableBill?.id ?? "");
 
     setPaymentAmount("");
     clearPaymentFeedback();
   }
 
   function handleBillChange(billId: string) {
+    const bill = bills.find((item) => item.id === billId);
+
+    if (!bill || getBillBalance(bill) <= 0) return;
+
     setSelectedBillId(billId);
     setPaymentAmount("");
     clearPaymentFeedback();
@@ -579,12 +642,13 @@ export default function CollectorPage() {
     }
 
     const newPayment: Payment = {
-      id: `PAY-${Date.now()}`,
+      id: `PAY-${crypto.randomUUID()}`,
       subscriberId: selectedSubscriber.id,
       billId: selectedBill.id,
       amount,
       date: getTodayDate(),
       method: paymentMethod,
+      remainingBalance: Math.max(remainingBalance - amount, 0),
     };
 
     // DEMO ONLY:
@@ -604,7 +668,32 @@ export default function CollectorPage() {
     setPaymentAmount("");
     setMessage("Payment recorded successfully.");
     setMessageType("success");
-    setReceiptPayment(newPayment);
+
+    setReceiptPayment({
+      id: newPayment.id,
+      subscriberId: newPayment.subscriberId,
+      billId: newPayment.billId,
+      amount: newPayment.amount,
+      currency: "USD",
+      paymentDate: newPayment.date,
+      receiptNumber: newPayment.id,
+      notes: null,
+      remainingBalance: newPayment.remainingBalance,
+    });
+  }
+
+  function handleViewReceipt(payment: PaymentHistoryRecord) {
+    const originalPayment = payments.find(
+      (item) => item.id === payment.id
+    );
+
+    if (!originalPayment) return;
+
+    setReceiptPayment({
+      ...payment,
+      subscriberId: originalPayment.subscriberId,
+      remainingBalance: originalPayment.remainingBalance,
+    });
   }
 
   /* =========================================================
@@ -1249,286 +1338,55 @@ export default function CollectorPage() {
                   </CardHeader>
 
                   <CardContent>
-                    {subscriberBills.length > 0 ? (
-                      <div className="space-y-3">
-                        {subscriberBills.map((bill) => {
-                          const balance = getBillBalance(bill);
-                          const isSelected = bill.id === selectedBillId;
-
-                          return (
-                            <button
-                              key={bill.id}
-                              type="button"
-                              onClick={() => handleBillChange(bill.id)}
-                              aria-pressed={isSelected}
-                              className={`collector-bill-row ${
-                                isSelected
-                                  ? "collector-bill-row--active"
-                                  : ""
-                              }`}
-                            >
-                              <div className="flex min-w-0 items-start gap-3">
-                                <span className="collector-bill-icon">
-                                  <Receipt size={19} />
-                                </span>
-
-                                <div className="min-w-0 flex-1 text-left">
-                                  <p className="text-sm font-semibold text-[var(--color-text)]">
-                                    {bill.period}
-                                  </p>
-
-                                  <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                                    {bill.id}
-                                  </p>
-
-                                  <p className="mt-2 text-xs text-[var(--color-text-muted)]">
-                                    Due {formatDate(bill.dueDate)}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <div className="shrink-0 text-right">
-                                <p className="text-sm font-semibold text-[var(--color-text)]">
-                                  {formatMoney(balance)}
-                                </p>
-
-                                <StatusBadge
-                                  status={getBillStatus(bill)}
-                                  label={
-                                    balance === 0
-                                      ? "Paid"
-                                      : bill.paid > 0
-                                        ? "Partially paid"
-                                        : "Outstanding"
-                                  }
-                                />
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <EmptyState
-                        title="No bills found"
-                        description="There are no bills for this subscriber yet."
-                        icon={<Receipt size={24} />}
-                        className="py-6"
-                      />
-                    )}
+                    <BillSelection
+                      bills={subscriberCollectorBills}
+                      selectedBillId={selectedBillId}
+                      onSelect={handleBillChange}
+                      formatMoney={formatMoney}
+                    />
                   </CardContent>
                 </Card>
 
                 {/* RECORD PAYMENT */}
-                <Card className="overflow-hidden">
-                  <CardHeader>
-                    <div className="flex items-center gap-2">
-                      <CreditCard
-                        size={20}
-                        className="text-[var(--color-primary)]"
-                      />
-                      <h3 className="font-semibold text-[var(--color-text)]">
-                        Record Payment
-                      </h3>
-                    </div>
-                  </CardHeader>
-
-                  <CardContent>
-                    {selectedBill ? (
-                      selectedBillBalance > 0 ? (
-                        <form
-                          onSubmit={handleRecordPayment}
-                          className="space-y-4"
-                        >
-                          <div className="collector-payment-summary">
-                            <div>
-                              <span>Selected bill</span>
-                              <strong>{selectedBill.period}</strong>
-                            </div>
-
-                            <div>
-                              <span>Bill total</span>
-                              <strong>
-                                {formatMoney(selectedBill.total)}
-                              </strong>
-                            </div>
-
-                            <div>
-                              <span>Already paid</span>
-                              <strong>
-                                {formatMoney(selectedBill.paid)}
-                              </strong>
-                            </div>
-
-                            <div className="collector-payment-summary__balance">
-                              <span>Remaining balance</span>
-                              <strong>
-                                {formatMoney(selectedBillBalance)}
-                              </strong>
-                            </div>
-                          </div>
-
-                          <Input
-                            id="payment-amount"
-                            label="Payment Amount"
-                            type="number"
-                            min="0.01"
-                            max={selectedBillBalance}
-                            step="0.01"
-                            inputMode="decimal"
-                            value={paymentAmount}
-                            onChange={(event) => {
-                              setPaymentAmount(event.target.value);
-                              setMessage("");
-                              setMessageType("");
-                              setReceiptPayment(null);
-                            }}
-                            placeholder="Enter amount"
-                            leftIcon={<span>$</span>}
-                            helperText={`Maximum payment: ${formatMoney(
-                              selectedBillBalance
-                            )}`}
-                            required
-                          />
-
-                          <div>
-                            <label
-                              htmlFor="payment-method"
-                              className="wp-label"
-                            >
-                              Payment Method
-                            </label>
-
-                            <select
-                              id="payment-method"
-                              value={paymentMethod}
-                              onChange={(event) =>
-                                setPaymentMethod(
-                                  event.target.value as PaymentMethod
-                                )
-                              }
-                              className="wp-input w-full"
-                            >
-                              <option value="Cash">Cash</option>
-                              <option value="Other">Other</option>
-                            </select>
-                          </div>
-
-                          {message && (
-                            <Alert
-                              message={message}
-                              variant={
-                                messageType === "success"
-                                  ? "success"
-                                  : "danger"
-                              }
-                            />
-                          )}
-
-                          <Button
-                            type="submit"
-                            variant="primary"
-                            size="lg"
-                            fullWidth
-                            disabled={!paymentIsValid}
-                            leftIcon={<CreditCard size={18} />}
-                          >
-                            Record Payment
-                          </Button>
-
-                          <p className="text-xs leading-5 text-[var(--color-text-muted)]">
-                            Recording a payment updates the bill balance and
-                            the subscriber's collection status.
-                          </p>
-                        </form>
-                      ) : (
-                        <div className="collector-paid-state">
-                          <CheckCircle2 size={25} />
-                          <div>
-                            <p className="font-semibold">
-                              This bill is fully paid
-                            </p>
-                            <p className="mt-1 text-xs">
-                              There is no remaining balance to collect.
-                            </p>
-                          </div>
-                        </div>
-                      )
-                    ) : (
-                      <EmptyState
-                        title="No bill selected"
-                        description="Select a bill to record a payment."
-                        icon={<Receipt size={24} />}
-                        className="py-6"
-                      />
-                    )}
-                  </CardContent>
-                </Card>
+                <PaymentForm
+                  selectedBill={
+                    selectedBill
+                      ? {
+                          id: selectedBill.id,
+                          billingMonth: selectedBill.period,
+                          totalAmount: selectedBill.total,
+                          paidTotal: selectedBill.paid,
+                          currency: "USD",
+                        }
+                      : null
+                  }
+                  selectedBillBalance={selectedBillBalance}
+                  paymentAmount={paymentAmount}
+                  paymentMethod={paymentMethod}
+                  notes={notes}
+                  isSubmitting={isSubmitting}
+                  paymentIsValid={paymentIsValid}
+                  message={message}
+                  messageType={messageType}
+                  onAmountChange={(value) => {
+                    setPaymentAmount(value);
+                    setMessage("");
+                    setMessageType("");
+                    setReceiptPayment(null);
+                  }}
+                  onPaymentMethodChange={setPaymentMethod}
+                  onNotesChange={setNotes}
+                  onSubmit={handleRecordPayment}
+                  formatMoney={formatMoney}
+                />
 
                 {/* PAYMENT HISTORY */}
-                <Card className="overflow-hidden">
-                  <CardHeader>
-                    <div className="flex items-center gap-2">
-                      <Clock3
-                        size={20}
-                        className="text-[var(--color-primary)]"
-                      />
-                      <h3 className="font-semibold text-[var(--color-text)]">
-                        Payment History
-                      </h3>
-
-                      <span className="ml-auto text-xs text-[var(--color-text-muted)]">
-                        {subscriberPayments.length} records
-                      </span>
-                    </div>
-                  </CardHeader>
-
-                  <CardContent>
-                    {subscriberPayments.length > 0 ? (
-                      <div className="divide-y divide-[var(--color-border)]">
-                        {subscriberPayments.map((payment) => (
-                          <div
-                            key={payment.id}
-                            className="collector-payment-history-row"
-                          >
-                            <span className="collector-payment-history-icon">
-                              <ArrowDownLeft size={18} />
-                            </span>
-
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm font-semibold text-[var(--color-text)]">
-                                {formatMoney(payment.amount)}
-                              </p>
-
-                              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                                {payment.id} · {payment.method}
-                              </p>
-
-                              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                                {formatDate(payment.date)}
-                              </p>
-                            </div>
-
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setReceiptPayment(payment)}
-                            >
-                              View receipt
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <EmptyState
-                        title="No payment history"
-                        description="No payments have been recorded for this subscriber."
-                        icon={<Clock3 size={24} />}
-                        className="py-6"
-                      />
-                    )}
-                  </CardContent>
-                </Card>
+                <PaymentHistory
+                  payments={subscriberPayments}
+                  formatMoney={formatMoney}
+                  formatDate={formatDate}
+                  onViewReceipt={handleViewReceipt}
+                />
               </>
             ) : (
               <Card>
@@ -1546,80 +1404,20 @@ export default function CollectorPage() {
         </section>
       </main>
 
-      {/* RECEIPT MODAL */}
-      <Modal
-        isOpen={!!receiptPayment}
-        onClose={() => setReceiptPayment(null)}
-        title="Payment Receipt"
-        size="md"
-        footer={
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => setReceiptPayment(null)}
-          >
-            Close Receipt
-          </Button>
+      {/* RECEIPT DETAILS */}
+      <ReceiptDetails
+        payment={receiptPayment}
+        subscriberName={
+          subscribers.find(
+            (subscriber) =>
+              subscriber.id === receiptPayment?.subscriberId
+          )?.name ?? ""
         }
-      >
-        {receiptPayment && (
-          <div className="space-y-5">
-            <div className="flex items-center gap-3">
-              <span className="collector-receipt-check">
-                <CheckCircle2 size={24} />
-              </span>
-
-              <div>
-                <p className="font-semibold text-[var(--color-text)]">
-                  Payment recorded successfully.
-                </p>
-
-                <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-                  Your payment record is available below.
-                </p>
-              </div>
-            </div>
-
-            <div className="collector-receipt-amount">
-              {formatMoney(receiptPayment.amount)}
-            </div>
-
-            <div className="collector-receipt-details">
-              <div>
-                <span>Receipt number</span>
-                <strong>{receiptPayment.id}</strong>
-              </div>
-
-              <div>
-                <span>Subscriber</span>
-                <strong>
-                  {
-                    subscribers.find(
-                      (subscriber) =>
-                        subscriber.id === receiptPayment.subscriberId
-                    )?.name
-                  }
-                </strong>
-              </div>
-
-              <div>
-                <span>Bill reference</span>
-                <strong>{receiptPayment.billId}</strong>
-              </div>
-
-              <div>
-                <span>Payment date</span>
-                <strong>{formatDate(receiptPayment.date)}</strong>
-              </div>
-
-              <div>
-                <span>Payment method</span>
-                <strong>{receiptPayment.method}</strong>
-              </div>
-            </div>
-          </div>
-        )}
-      </Modal>
+        bill={receiptBillDetails}
+        formatMoney={formatMoney}
+        formatDate={formatDate}
+        onClose={() => setReceiptPayment(null)}
+      />
     </div>
   );
 }
