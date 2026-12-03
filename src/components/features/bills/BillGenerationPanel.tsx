@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { CircleCheck, RotateCcw, SkipForward } from "lucide-react";
 
 type Summary = {
   billingMonth: string;
@@ -10,12 +11,18 @@ type Summary = {
   skipped: { subscriptionId: string; reason: string }[];
 };
 
+// Plain-English explanation for each skip reason
 const REASON_LABEL: Record<string, string> = {
+  NO_READING: "No reading submitted for this month",
   READING_FLAGGED: "Reading still flagged (resolve it first)",
   NOT_BILLABLE: "Baseline or non-billable reading",
   INVALID_VALUES: "Reading values missing or invalid",
   NO_TARIFF: "No active tariff for this month and amperage",
+  CONCURRENT_UPDATE: "Data changed during generation (run it again)",
 };
+
+// Lines up an icon and its text
+const summaryLine = { display: "flex", alignItems: "center", gap: "0.5rem" } as const;
 
 export function BillGenerationPanel() {
   const router = useRouter();
@@ -65,9 +72,15 @@ export function BillGenerationPanel() {
 
         {summary && (
           <div role="status" style={{ display: "grid", gap: "0.25rem" }}>
-            <p>✅ {summary.created.length} new bill(s) created</p>
-            <p>↩️ {summary.alreadyBilled.length} already billed (no duplicates created)</p>
-            <p>⏭️ {summary.skipped.length} skipped</p>
+            <p style={summaryLine}>
+              <CircleCheck size={16} aria-hidden="true" /> {summary.created.length} new bill(s) created
+            </p>
+            <p style={summaryLine}>
+              <RotateCcw size={16} aria-hidden="true" /> {summary.alreadyBilled.length} already billed (no duplicates created)
+            </p>
+            <p style={summaryLine}>
+              <SkipForward size={16} aria-hidden="true" /> {summary.skipped.length} skipped
+            </p>
             {summary.skipped.length > 0 && (
               <ul className="wp-text-secondary">
                 {summary.skipped.map((item) => (

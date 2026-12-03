@@ -1,6 +1,7 @@
 import { billFilterSchema, generateBillsSchema } from "@/lib/validators/bill.schema";
 import { generateMonthlyBills, listBills } from "@/server/services/billing.service";
 import { handleApiError, ok, readJson, requirePermission } from "@/server/http";
+import { ServiceError } from "@/server/services/service-error";
 
 // GET /api/bills (optional ?billingMonth=2026-11-01&status=UNPAID&routeId=…&subscriptionId=…)
 // Operator sees all, Collector their routes, Subscriber only their own
@@ -8,6 +9,12 @@ export async function GET(request: Request) {
   try {
     const user = await requirePermission("bills:view");
     const params = new URL(request.url).searchParams;
+    // Reject repeated parameters like ?status=PAID&status=UNPAID instead of silently taking the first
+    for (const key of new Set(params.keys())) {
+      if (params.getAll(key).length > 1) {
+        throw new ServiceError("INVALID", `Duplicate query parameter: ${key}.`);
+      }
+    }
     const filter = billFilterSchema.parse({
       billingMonth: params.get("billingMonth") ?? undefined,
       status: params.get("status") ?? undefined,

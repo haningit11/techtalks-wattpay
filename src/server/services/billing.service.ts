@@ -1,10 +1,12 @@
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { getScope, type Role } from "@/server/auth/permissions";
 import { getActiveRouteIdsForUser } from "@/server/services/route.service";
 import type { BillFilter } from "@/lib/validators/bill.schema";
 import { ServiceError } from "./service-error";
 
 type Actor = { id: string; role: string };
+type Tx = Prisma.TransactionClient;
 type BillWhere = NonNullable<NonNullable<Parameters<typeof prisma.bill.findMany>[0]>["where"]>;
 
 // "2026-11-01" → a date the database understands
@@ -12,14 +14,25 @@ function toMonthDate(month: string) {
   return new Date(`${month}T00:00:00.000Z`);
 }
 
-// Prisma error P2002 = the database's unique rule blocked a duplicate
-function isUniqueConstraintError(error: unknown) {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+// Prisma error codes: P2002 = duplicate blocked, P2034 = conflict with another transaction
+function errorCode(error: unknown) {
+  return typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
 }
 
 /* ================= 1. Bill generation ================= */
 
-type SkipReason = "READING_FLAGGED" | "NOT_BILLABLE" | "INVALID_VALUES" | "NO_TARIFF";
+type SkipReason =
+  | "NO_READING"
+  | "READING_FLAGGED"
+  | "NOT_BILLABLE"
+  | "INVALID_VALUES"
+  | "NO_TARIFF"
+  | "CONCURRENT_UPDATE";
+
+type OneResult =
+  | { kind: "created"; billId: string }
+  | { kind: "alreadyBilled" }
+  | { kind: "skipped"; reason: SkipReason };
 
 export type GenerationSummary = {
   billingMonth: string;
@@ -28,107 +41,132 @@ export type GenerationSummary = {
   skipped: { subscriptionId: string; reason: SkipReason }[];
 };
 
+// Bills ONE reading. Everything is read again INSIDE the transaction,
+// so the bill always copies the latest reading and tariff values.
+async function billOneReading(tx: Tx, readingId: string, month: string, actorId: string): Promise<OneResult> {
+  const billingMonth = toMonthDate(month);
+
+  const reading = await tx.meterReading.findUnique({
+    where: { id: readingId },
+    include: { subscription: true },
+  });
+  if (!reading) return { kind: "skipped", reason: "NOT_BILLABLE" };
+
+  // 1. Never bill twice
+  const existing = await tx.bill.findFirst({
+    where: { subscriptionId: reading.subscriptionId, billingMonth },
+    select: { id: true },
+  });
+  if (existing) return { kind: "alreadyBilled" };
+
+  // 2. Only ACCEPTED and RESOLVED readings can be billed
+  if (reading.status === "FLAGGED") return { kind: "skipped", reason: "READING_FLAGGED" };
+  if (reading.status !== "ACCEPTED" && reading.status !== "RESOLVED") {
+    return { kind: "skipped", reason: "NOT_BILLABLE" }; // e.g. BASELINE
+  }
+
+  // 3. ACCEPTED uses submittedValue, RESOLVED uses approvedValue
+  const current = reading.status === "ACCEPTED" ? reading.submittedValue : reading.approvedValue;
+  const previous = reading.previousReadingValue;
+  if (current === null || previous === null) return { kind: "skipped", reason: "INVALID_VALUES" };
+  const consumption = current.minus(previous);
+  if (consumption.isNegative()) return { kind: "skipped", reason: "INVALID_VALUES" };
+
+  // 4. The tariff for this month and this subscription's amperage
+  const tariff = await tx.tariff.findFirst({
+    where: { billingMonth, amperage: reading.subscription.amperage, isActive: true },
+  });
+  if (!tariff) return { kind: "skipped", reason: "NO_TARIFF" };
+
+  // 5. Money maths with exact decimals (rounded to 2 places, half-up)
+  const energyCharge = consumption.mul(tariff.ratePerKwh).toDecimalPlaces(2);
+  const totalAmount = energyCharge.plus(tariff.fixedFee);
+
+  // 6. Save the bill + its audit entry together
+  const bill = await tx.bill.create({
+    data: {
+      subscriptionId: reading.subscriptionId,
+      meterReadingId: reading.id,
+      tariffId: tariff.id,
+      billingMonth,
+      amperageSnapshot: reading.subscription.amperage,
+      previousReadingSnapshot: previous,
+      currentReadingSnapshot: current,
+      consumptionKwh: consumption,
+      ratePerKwh: tariff.ratePerKwh,
+      energyCharge,
+      fixedFee: tariff.fixedFee,
+      totalAmount,
+      currency: tariff.currency,
+      status: "UNPAID",
+      generatedByUserId: actorId,
+    },
+  });
+  await tx.auditLog.create({
+    data: {
+      userId: actorId,
+      action: "BILL_GENERATED",
+      entityType: "Bill",
+      entityId: bill.id,
+      newValue: {
+        subscriptionId: reading.subscriptionId,
+        billingMonth: month,
+        totalAmount: totalAmount.toFixed(2),
+        currency: tariff.currency,
+      },
+    },
+  });
+  return { kind: "created", billId: bill.id };
+}
+
 export async function generateMonthlyBills(month: string, actorId: string): Promise<GenerationSummary> {
   const billingMonth = toMonthDate(month);
   const summary: GenerationSummary = { billingMonth: month, created: [], alreadyBilled: [], skipped: [] };
 
-  // Every reading of this month, with its subscription (for the amperage)
+  // The readings of this month (only their IDs: the values are read again in each transaction)
   const readings = await prisma.meterReading.findMany({
     where: { billingMonth },
-    include: { subscription: true },
+    select: { id: true, subscriptionId: true },
   });
 
-  // Subscriptions that already have a bill this month
-  const existing = await prisma.bill.findMany({ where: { billingMonth }, select: { subscriptionId: true } });
-  const billed = new Set(existing.map((bill) => bill.subscriptionId));
+  // Active subscriptions with NO reading this month are reported too
+  const withReading = new Set(readings.map((reading) => reading.subscriptionId));
+  const activeSubscriptions = await prisma.subscription.findMany({
+    where: { status: "ACTIVE" },
+    select: { id: true },
+  });
+  for (const subscription of activeSubscriptions) {
+    if (!withReading.has(subscription.id)) {
+      summary.skipped.push({ subscriptionId: subscription.id, reason: "NO_READING" });
+    }
+  }
 
   for (const reading of readings) {
-    const subscriptionId = reading.subscriptionId;
-
-    // 1. Never bill twice
-    if (billed.has(subscriptionId)) {
-      summary.alreadyBilled.push({ subscriptionId });
-      continue;
-    }
-
-    // 2. Only ACCEPTED and RESOLVED readings can be billed
-    if (reading.status === "FLAGGED") {
-      summary.skipped.push({ subscriptionId, reason: "READING_FLAGGED" });
-      continue;
-    }
-    if (reading.status !== "ACCEPTED" && reading.status !== "RESOLVED") {
-      summary.skipped.push({ subscriptionId, reason: "NOT_BILLABLE" }); // e.g. BASELINE
-      continue;
-    }
-
-    // 3. ACCEPTED uses submittedValue, RESOLVED uses approvedValue
-    const current = reading.status === "ACCEPTED" ? reading.submittedValue : reading.approvedValue;
-    const previous = reading.previousReadingValue;
-    if (current === null || previous === null) {
-      summary.skipped.push({ subscriptionId, reason: "INVALID_VALUES" });
-      continue;
-    }
-    const consumption = current.minus(previous);
-    if (consumption.isNegative()) {
-      summary.skipped.push({ subscriptionId, reason: "INVALID_VALUES" });
-      continue;
-    }
-
-    // 4. The tariff for this month and this subscription's amperage
-    const tariff = await prisma.tariff.findFirst({
-      where: { billingMonth, amperage: reading.subscription.amperage, isActive: true },
-    });
-    if (!tariff) {
-      summary.skipped.push({ subscriptionId, reason: "NO_TARIFF" });
-      continue;
-    }
-
-    // 5. Money maths with exact decimals (rounded to 2 places, half-up)
-    const energyCharge = consumption.mul(tariff.ratePerKwh).toDecimalPlaces(2);
-    const totalAmount = energyCharge.plus(tariff.fixedFee);
-
-    // 6. Save the bill + its audit entry together
+    let result: OneResult;
     try {
-      const bill = await prisma.$transaction(async (tx) => {
-        const created = await tx.bill.create({
-          data: {
-            subscriptionId,
-            meterReadingId: reading.id,
-            tariffId: tariff.id,
-            billingMonth,
-            amperageSnapshot: reading.subscription.amperage,
-            previousReadingSnapshot: previous,
-            currentReadingSnapshot: current,
-            consumptionKwh: consumption,
-            ratePerKwh: tariff.ratePerKwh,
-            energyCharge,
-            fixedFee: tariff.fixedFee,
-            totalAmount,
-            currency: tariff.currency,
-            status: "UNPAID",
-            generatedByUserId: actorId,
-          },
-        });
-        await tx.auditLog.create({
-          data: {
-            userId: actorId,
-            action: "BILL_GENERATED",
-            entityType: "Bill",
-            entityId: created.id,
-            newValue: { subscriptionId, billingMonth: month, totalAmount: totalAmount.toFixed(2), currency: tariff.currency },
-          },
-        });
-        return created;
-      });
-      summary.created.push({ billId: bill.id, subscriptionId });
-      billed.add(subscriptionId);
+      // Serializable = the strictest mode: if someone changes this reading or tariff
+      // at the same moment, the database stops one of the two instead of mixing values
+      result = await prisma.$transaction(
+        (tx) => billOneReading(tx, reading.id, month, actorId),
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
     } catch (error) {
-      // Someone generated the same bill at the same moment → not an error, just "already billed"
-      if (isUniqueConstraintError(error)) {
-        summary.alreadyBilled.push({ subscriptionId });
-        continue;
+      const code = errorCode(error);
+      if (code === "P2002") {
+        result = { kind: "alreadyBilled" }; // same bill created at the same moment
+      } else if (code === "P2034") {
+        result = { kind: "skipped", reason: "CONCURRENT_UPDATE" }; // data changed meanwhile: run again
+      } else {
+        throw error;
       }
-      throw error;
+    }
+
+    if (result.kind === "created") {
+      summary.created.push({ billId: result.billId, subscriptionId: reading.subscriptionId });
+    } else if (result.kind === "alreadyBilled") {
+      summary.alreadyBilled.push({ subscriptionId: reading.subscriptionId });
+    } else {
+      summary.skipped.push({ subscriptionId: reading.subscriptionId, reason: result.reason });
     }
   }
 
