@@ -14,8 +14,8 @@ export type CollectorBill = {
   subscriberName: string;
   routeName: string;
   totalAmount: string | number;
-  paidTotal: string | number;
-  remainingBalance: string | number;
+  paidAmount: string | number;
+  outstandingAmount: string | number;
   currency: string;
   status: BillStatus;
 };
@@ -50,7 +50,7 @@ export default function BillSelection({
     (bill) =>
       (bill.status === "UNPAID" ||
         bill.status === "PARTIALLY_PAID") &&
-      Number(bill.remainingBalance) > 0
+      Number(bill.outstandingAmount) > 0
   );
 
   if (payableBills.length === 0) {
@@ -118,7 +118,7 @@ export default function BillSelection({
                   Paid
                 </p>
                 <p className="text-sm text-[var(--color-text)]">
-                  {formatMoney(bill.paidTotal, bill.currency)}
+                  {formatMoney(bill.paidAmount, bill.currency)}
                 </p>
               </div>
 
@@ -127,7 +127,7 @@ export default function BillSelection({
                   Balance
                 </p>
                 <p className="text-sm font-semibold text-[var(--color-text)]">
-                  {formatMoney(bill.remainingBalance, bill.currency)}
+                  {formatMoney(bill.outstandingAmount, bill.currency)}
                 </p>
               </div>
 

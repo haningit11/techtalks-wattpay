@@ -15,25 +15,27 @@ type ReceiptPayment = {
   receiptNumber: string;
   notes?: string | null;
   remainingBalance?: string | number;
-};
-
-type ReceiptBill = {
-  billingMonth: string;
-  totalAmount: string | number;
-  currency: string;
+  bill: {
+    billingMonth: string;
+    totalAmount: string | number;
+    currency: string;
+    subscription: {
+      subscriber: {
+        fullName: string;
+      };
+    };
+  };
 };
 
 interface ReceiptDetailsProps {
   payment: ReceiptPayment | null;
-  subscriberName: string;
-  bill?: ReceiptBill;
   formatMoney: (amount: string | number, currency: string) => string;
   formatDate: (date: string) => string;
   onClose: () => void;
 }
 
 function formatBillingMonth(value: string) {
-  const date = new Date(`${value}-01T00:00:00`);
+  const date = new Date(`${value.slice(0, 7)}-01T00:00:00`);
 
   if (Number.isNaN(date.getTime())) {
     return value;
@@ -47,8 +49,6 @@ function formatBillingMonth(value: string) {
 
 export default function ReceiptDetails({
   payment,
-  subscriberName,
-  bill,
   formatMoney,
   formatDate,
   onClose,
@@ -110,7 +110,9 @@ export default function ReceiptDetails({
 
             <div>
               <span>Subscriber</span>
-              <strong>{subscriberName || "—"}</strong>
+              <strong>
+                {payment.bill.subscription.subscriber.fullName}
+              </strong>
             </div>
 
             <div>
@@ -121,16 +123,17 @@ export default function ReceiptDetails({
             <div>
               <span>Billing period</span>
               <strong>
-                {bill ? formatBillingMonth(bill.billingMonth) : "—"}
+                {formatBillingMonth(payment.bill.billingMonth)}
               </strong>
             </div>
 
             <div>
               <span>Bill total</span>
               <strong>
-                {bill
-                  ? formatMoney(bill.totalAmount, bill.currency)
-                  : "—"}
+                {formatMoney(
+                  payment.bill.totalAmount,
+                  payment.bill.currency
+                )}
               </strong>
             </div>
 

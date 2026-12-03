@@ -18,13 +18,11 @@ import Input from "@/ui/components/forms/Input";
 import Alert from "@/ui/components/feedback/Alert";
 import EmptyState from "@/ui/components/feedback/EmptyState";
 
-type PaymentMethod = "Cash" | "Other";
-
 type PaymentBill = {
   id: string;
   billingMonth: string;
   totalAmount: string | number;
-  paidTotal: string | number;
+  paidAmount: string | number;
   currency: string;
 };
 
@@ -32,7 +30,6 @@ interface PaymentFormProps {
   selectedBill: PaymentBill | null;
   selectedBillBalance: string | number;
   paymentAmount: string;
-  paymentMethod: PaymentMethod;
   notes: string;
   paymentIsValid: boolean;
   isSubmitting: boolean;
@@ -40,7 +37,6 @@ interface PaymentFormProps {
   messageType: "success" | "error" | "";
   receiptNumber?: string | null;
   onAmountChange: (value: string) => void;
-  onPaymentMethodChange: (method: PaymentMethod) => void;
   onNotesChange: (value: string) => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   formatMoney: (
@@ -63,11 +59,11 @@ function formatBillingMonth(value?: string) {
     year: "numeric",
   }).format(date);
 }
+
 export default function PaymentForm({
   selectedBill,
   selectedBillBalance,
   paymentAmount,
-  paymentMethod,
   notes,
   paymentIsValid,
   isSubmitting,
@@ -75,7 +71,6 @@ export default function PaymentForm({
   messageType,
   receiptNumber,
   onAmountChange,
-  onPaymentMethodChange,
   onNotesChange,
   onSubmit,
   formatMoney,
@@ -122,7 +117,7 @@ export default function PaymentForm({
                   <span>Already paid</span>
                   <strong>
                     {formatMoney(
-                      selectedBill.paidTotal,
+                      selectedBill.paidAmount,
                       selectedBill.currency
                     )}
                   </strong>
@@ -176,30 +171,6 @@ export default function PaymentForm({
                   disabled={isSubmitting}
                   className="wp-input w-full"
                 />
-              </div>
-
-              <div>
-                <label htmlFor="payment-method" className="wp-label">
-                  Payment Method
-                </label>
-
-                <select
-                  id="payment-method"
-                  value={paymentMethod}
-                  onChange={(event) =>
-                    onPaymentMethodChange(
-                      event.target.value as PaymentMethod
-                    )
-                  }
-                  disabled={isSubmitting}
-                  className="wp-input w-full"
-                >
-                  <option value="Cash">Cash</option>
-                  <option value="Other">Other</option>
-                </select>
-                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                  This selection is currently for display only.
-                </p>
               </div>
 
               {message && (

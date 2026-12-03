@@ -42,6 +42,8 @@ import Input from "@/ui/components/forms/Input";
 import StatusBadge from "@/ui/components/feedback/StatusBadge";
 import EmptyState from "@/ui/components/feedback/EmptyState";
 
+import type { Bill as ApiBill } from "@/types/billing";
+
 /* =========================================================
    TYPES
 ========================================================= */
@@ -62,15 +64,12 @@ type Subscriber = {
   routeId: string;
 };
 
-type Bill = {
-  id: string;
-  subscriberId: string;
-  period: string;
-  issueDate: string;
-  dueDate: string;
-  total: number;
-  paid: number;
-};
+/**
+ * Bills use Aya's confirmed GET /api/bills contract.
+ * Monetary and consumption values remain strings, as returned
+ * by the API.
+ */
+type Bill = ApiBill;
 
 type Payment = {
   id: string;
@@ -78,7 +77,6 @@ type Payment = {
   billId: string;
   amount: number;
   date: string;
-  method: "Cash" | "Other";
   remainingBalance?: number;
 };
 
@@ -87,14 +85,27 @@ type CollectorPaymentHistoryRecord = PaymentHistoryRecord & {
   remainingBalance?: number;
 };
 
-type PaymentMethod = "Cash" | "Other";
+type CollectorReceiptPayment = CollectorPaymentHistoryRecord & {
+  bill: {
+    billingMonth: string;
+    totalAmount: number;
+    currency: string;
+    subscription: {
+      subscriber: {
+        fullName: string;
+      };
+    };
+  };
+};
+
 type VisitStatus = "VISITED" | "NOT_VISITED";
 type SubscriberFilter = "all" | "not-visited" | "outstanding";
 
 /* =========================================================
    TEMPORARY DEMO DATA
 
-   Replace this data with backend responses later.
+   Bills follow Aya's confirmed API response structure.
+   Replace these mock records with GET /api/bills later.
 ========================================================= */
 
 const routes: Route[] = [
@@ -112,6 +123,10 @@ const routes: Route[] = [
   },
 ];
 
+/**
+ * The API Bill response does not currently include phone numbers.
+ * Keep this additional directory data separate from the bill contract.
+ */
 const subscribers: Subscriber[] = [
   {
     id: "SUB-001",
@@ -147,51 +162,139 @@ const subscribers: Subscriber[] = [
   },
 ];
 
+/**
+ * These objects intentionally match Aya's Bills API contract:
+ * - billingMonth
+ * - status
+ * - subscriber
+ * - route
+ * - monetary and consumption values as strings
+ */
 const initialBills: Bill[] = [
   {
     id: "BILL-2026-001",
-    subscriberId: "SUB-001",
-    period: "October 2026",
-    issueDate: "2026-11-01",
-    dueDate: "2026-11-15",
-    total: 50,
-    paid: 20,
+    billingMonth: "2026-10-01",
+    status: "PARTIALLY_PAID",
+    subscriber: {
+      id: "SUB-001",
+      fullName: "Ahmad Hassan",
+      address: "Building A, Floor 2",
+    },
+    route: {
+      id: "RT-001",
+      name: "Downtown Route",
+    },
+    amperageSnapshot: "10.00",
+    previousReadingSnapshot: "2000.000",
+    currentReadingSnapshot: "2080.000",
+    consumptionKwh: "80.000",
+    ratePerKwh: "0.4500",
+    energyCharge: "36.00",
+    fixedFee: "14.00",
+    totalAmount: "50.00",
+    paidAmount: "20.00",
+    outstandingAmount: "30.00",
+    currency: "USD",
   },
   {
     id: "BILL-2026-002",
-    subscriberId: "SUB-001",
-    period: "November 2026",
-    issueDate: "2026-11-20",
-    dueDate: "2026-12-05",
-    total: 65,
-    paid: 0,
+    billingMonth: "2026-11-01",
+    status: "UNPAID",
+    subscriber: {
+      id: "SUB-001",
+      fullName: "Ahmad Hassan",
+      address: "Building A, Floor 2",
+    },
+    route: {
+      id: "RT-001",
+      name: "Downtown Route",
+    },
+    amperageSnapshot: "10.00",
+    previousReadingSnapshot: "2080.000",
+    currentReadingSnapshot: "2180.000",
+    consumptionKwh: "100.000",
+    ratePerKwh: "0.4500",
+    energyCharge: "45.00",
+    fixedFee: "20.00",
+    totalAmount: "65.00",
+    paidAmount: "0.00",
+    outstandingAmount: "65.00",
+    currency: "USD",
   },
   {
     id: "BILL-2026-003",
-    subscriberId: "SUB-002",
-    period: "November 2026",
-    issueDate: "2026-11-20",
-    dueDate: "2026-12-05",
-    total: 75,
-    paid: 75,
+    billingMonth: "2026-11-01",
+    status: "PAID",
+    subscriber: {
+      id: "SUB-002",
+      fullName: "Maya Khalil",
+      address: "Building A, Floor 3",
+    },
+    route: {
+      id: "RT-001",
+      name: "Downtown Route",
+    },
+    amperageSnapshot: "15.00",
+    previousReadingSnapshot: "1500.000",
+    currentReadingSnapshot: "1600.000",
+    consumptionKwh: "100.000",
+    ratePerKwh: "0.5500",
+    energyCharge: "55.00",
+    fixedFee: "20.00",
+    totalAmount: "75.00",
+    paidAmount: "75.00",
+    outstandingAmount: "0.00",
+    currency: "USD",
   },
   {
     id: "BILL-2026-004",
-    subscriberId: "SUB-003",
-    period: "October 2026",
-    issueDate: "2026-11-01",
-    dueDate: "2026-11-15",
-    total: 45,
-    paid: 0,
+    billingMonth: "2026-10-01",
+    status: "UNPAID",
+    subscriber: {
+      id: "SUB-003",
+      fullName: "Omar Nasser",
+      address: "Building B, Floor 1",
+    },
+    route: {
+      id: "RT-002",
+      name: "North Route",
+    },
+    amperageSnapshot: "10.00",
+    previousReadingSnapshot: "3000.000",
+    currentReadingSnapshot: "3060.000",
+    consumptionKwh: "60.000",
+    ratePerKwh: "0.4500",
+    energyCharge: "27.00",
+    fixedFee: "18.00",
+    totalAmount: "45.00",
+    paidAmount: "0.00",
+    outstandingAmount: "45.00",
+    currency: "USD",
   },
   {
     id: "BILL-2026-005",
-    subscriberId: "SUB-004",
-    period: "November 2026",
-    issueDate: "2026-11-20",
-    dueDate: "2026-12-05",
-    total: 90,
-    paid: 40,
+    billingMonth: "2026-11-01",
+    status: "PARTIALLY_PAID",
+    subscriber: {
+      id: "SUB-004",
+      fullName: "Lina Saleh",
+      address: "Building C, Floor 4",
+    },
+    route: {
+      id: "RT-002",
+      name: "North Route",
+    },
+    amperageSnapshot: "20.00",
+    previousReadingSnapshot: "4000.000",
+    currentReadingSnapshot: "4120.000",
+    consumptionKwh: "120.000",
+    ratePerKwh: "0.5500",
+    energyCharge: "66.00",
+    fixedFee: "24.00",
+    totalAmount: "90.00",
+    paidAmount: "40.00",
+    outstandingAmount: "50.00",
+    currency: "USD",
   },
 ];
 
@@ -202,7 +305,6 @@ const initialPayments: Payment[] = [
     billId: "BILL-2026-001",
     amount: 20,
     date: "2026-11-10",
-    method: "Cash",
   },
   {
     id: "PAY-002",
@@ -210,7 +312,6 @@ const initialPayments: Payment[] = [
     billId: "BILL-2026-003",
     amount: 75,
     date: "2026-11-21",
-    method: "Cash",
   },
   {
     id: "PAY-003",
@@ -218,7 +319,6 @@ const initialPayments: Payment[] = [
     billId: "BILL-2026-005",
     amount: 40,
     date: "2026-11-21",
-    method: "Cash",
   },
 ];
 
@@ -226,22 +326,39 @@ const initialPayments: Payment[] = [
    HELPERS
 ========================================================= */
 
+function toNumber(value: string | number) {
+  const numericValue = Number(value);
+
+  return Number.isFinite(numericValue) ? numericValue : 0;
+}
+
 function formatMoney(
   amount: string | number,
   currency = "USD"
 ) {
-  const numericAmount = Number(amount);
+  const numericAmount = toNumber(amount);
 
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
-  }).format(Number.isFinite(numericAmount) ? numericAmount : 0);
+  }).format(numericAmount);
 }
 
 function formatDate(date: string) {
   return new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "short",
+    year: "numeric",
+  });
+}
+
+function formatBillingMonth(billingMonth: string) {
+  const [year, month] = billingMonth.split("-").map(Number);
+
+  if (!year || !month) return billingMonth;
+
+  return new Date(year, month - 1, 1).toLocaleDateString("en-US", {
+    month: "long",
     year: "numeric",
   });
 }
@@ -255,17 +372,16 @@ function getTodayDate() {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * Use the API-provided outstandingAmount.
+ * Do not recalculate an individual bill's balance in the browser.
+ */
 function getBillBalance(bill: Bill) {
-  return Math.max(bill.total - bill.paid, 0);
+  return Math.max(toNumber(bill.outstandingAmount), 0);
 }
 
 function getBillStatus(bill: Bill): BillStatus {
-  const balance = getBillBalance(bill);
-
-  if (balance === 0) return "PAID";
-  if (bill.paid > 0) return "PARTIALLY_PAID";
-
-  return "UNPAID";
+  return bill.status;
 }
 
 function getSubscriberCollectionStatus(
@@ -273,41 +389,46 @@ function getSubscriberCollectionStatus(
   bills: Bill[]
 ) {
   const subscriberBills = bills.filter(
-    (bill) => bill.subscriberId === subscriberId
+    (bill) => bill.subscriber.id === subscriberId
   );
 
   if (subscriberBills.length === 0) {
     return "NOT_COLLECTED";
   }
 
+  const totalOutstanding = subscriberBills.reduce(
+    (total, bill) => total + getBillBalance(bill),
+    0
+  );
+
   const totalBilled = subscriberBills.reduce(
-    (total, bill) => total + bill.total,
+    (total, bill) => total + toNumber(bill.totalAmount),
     0
   );
 
   const totalPaid = subscriberBills.reduce(
-    (total, bill) => total + bill.paid,
+    (total, bill) => total + toNumber(bill.paidAmount),
     0
   );
 
   if (totalPaid === 0) return "NOT_COLLECTED";
-  if (totalPaid >= totalBilled) return "COLLECTED";
+  if (totalOutstanding === 0 && totalBilled > 0) return "COLLECTED";
 
   return "PARTIALLY_COLLECTED";
 }
 
 function getSubscriberTotals(subscriberId: string, bills: Bill[]) {
   const subscriberBills = bills.filter(
-    (bill) => bill.subscriberId === subscriberId
+    (bill) => bill.subscriber.id === subscriberId
   );
 
   return {
     billed: subscriberBills.reduce(
-      (total, bill) => total + bill.total,
+      (total, bill) => total + toNumber(bill.totalAmount),
       0
     ),
     collected: subscriberBills.reduce(
-      (total, bill) => total + bill.paid,
+      (total, bill) => total + toNumber(bill.paidAmount),
       0
     ),
     outstanding: subscriberBills.reduce(
@@ -345,8 +466,6 @@ export default function CollectorPage() {
   const [filter, setFilter] = useState<SubscriberFilter>("all");
 
   const [paymentAmount, setPaymentAmount] = useState("");
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethod>("Cash");
   const [notes, setNotes] = useState("");
   const isSubmitting = false;
 
@@ -356,7 +475,7 @@ export default function CollectorPage() {
   >("");
 
   const [receiptPayment, setReceiptPayment] =
-    useState<CollectorPaymentHistoryRecord | null>(null);
+    useState<CollectorReceiptPayment | null>(null);
 
   /* =========================================================
      SELECTED DATA
@@ -373,42 +492,31 @@ export default function CollectorPage() {
   const selectedBill = bills.find(
     (bill) =>
       bill.id === selectedBillId &&
-      bill.subscriberId === selectedSubscriberId
+      bill.subscriber.id === selectedSubscriberId
   );
-
-  const receiptBill = receiptPayment
-    ? bills.find((bill) => bill.id === receiptPayment.billId)
-    : undefined;
-
-  const receiptBillDetails = receiptBill
-    ? {
-        billingMonth: receiptBill.period,
-        totalAmount: receiptBill.total,
-        currency: "USD",
-      }
-    : undefined;
 
   const routeSubscribers = subscribers.filter(
     (subscriber) => subscriber.routeId === selectedRouteId
   );
 
   const subscriberBills = bills.filter(
-    (bill) => bill.subscriberId === selectedSubscriberId
+    (bill) => bill.subscriber.id === selectedSubscriberId
   );
 
+  /**
+   * Map Aya's API bill shape to the existing BillSelection component
+   * without changing the component's UI contract.
+   */
   const subscriberCollectorBills: CollectorBill[] =
     subscriberBills.map((bill) => ({
       id: bill.id,
-      billingMonth: bill.period,
-      subscriberName: selectedSubscriber?.name ?? "",
-      routeName:
-        routes.find(
-          (route) => route.id === selectedSubscriber?.routeId
-        )?.name ?? "",
-      totalAmount: bill.total,
-      paidTotal: bill.paid,
-      remainingBalance: getBillBalance(bill),
-      currency: "USD",
+      billingMonth: formatBillingMonth(bill.billingMonth),
+      subscriberName: bill.subscriber.fullName,
+      routeName: bill.route.name,
+      totalAmount: bill.totalAmount,
+      paidAmount: bill.paidAmount,
+      outstandingAmount: bill.outstandingAmount,
+      currency: bill.currency,
       status: getBillStatus(bill),
     }));
 
@@ -438,16 +546,16 @@ export default function CollectorPage() {
   );
 
   const routeBills = bills.filter((bill) =>
-    routeSubscriberIds.includes(bill.subscriberId)
+    routeSubscriberIds.includes(bill.subscriber.id)
   );
 
   const routeBilled = routeBills.reduce(
-    (total, bill) => total + bill.total,
+    (total, bill) => total + toNumber(bill.totalAmount),
     0
   );
 
   const routeCollected = routeBills.reduce(
-    (total, bill) => total + bill.paid,
+    (total, bill) => total + toNumber(bill.paidAmount),
     0
   );
 
@@ -504,7 +612,7 @@ export default function CollectorPage() {
         .includes(search.toLowerCase());
 
       const balance = bills
-        .filter((bill) => bill.subscriberId === subscriber.id)
+        .filter((bill) => bill.subscriber.id === subscriber.id)
         .reduce(
           (total, bill) => total + getBillBalance(bill),
           0
@@ -563,7 +671,7 @@ export default function CollectorPage() {
 
     const nextBills = firstSubscriber
       ? bills.filter(
-          (bill) => bill.subscriberId === firstSubscriber.id
+          (bill) => bill.subscriber.id === firstSubscriber.id
         )
       : [];
 
@@ -583,7 +691,7 @@ export default function CollectorPage() {
 
   function handleSubscriberChange(subscriberId: string) {
     const nextSubscriberBills = bills.filter(
-      (bill) => bill.subscriberId === subscriberId
+      (bill) => bill.subscriber.id === subscriberId
     );
 
     const firstCollectableBill = nextSubscriberBills.find(
@@ -634,12 +742,28 @@ export default function CollectorPage() {
     if (amount > remainingBalance) {
       setMessage(
         `Payment cannot exceed the remaining balance of ${formatMoney(
-          remainingBalance
+          remainingBalance,
+          selectedBill.currency
         )}.`
       );
       setMessageType("error");
       return;
     }
+
+    const newRemainingBalance = Math.max(
+      remainingBalance - amount,
+      0
+    );
+
+    const newPaidAmount =
+      toNumber(selectedBill.paidAmount) + amount;
+
+    const newStatus: BillStatus =
+      newRemainingBalance === 0
+        ? "PAID"
+        : newPaidAmount > 0
+          ? "PARTIALLY_PAID"
+          : "UNPAID";
 
     const newPayment: Payment = {
       id: `PAY-${crypto.randomUUID()}`,
@@ -647,26 +771,31 @@ export default function CollectorPage() {
       billId: selectedBill.id,
       amount,
       date: getTodayDate(),
-      method: paymentMethod,
-      remainingBalance: Math.max(remainingBalance - amount, 0),
+      remainingBalance: newRemainingBalance,
     };
 
     // DEMO ONLY:
-    // The real application should save this payment through the backend.
-    // The backend must validate the amount and preserve payment records.
+    // This updates local mock data. It does not save a payment
+    // to the backend. The real implementation will use POST /api/payments.
 
     setPayments((previous) => [newPayment, ...previous]);
 
     setBills((previous) =>
       previous.map((bill) =>
         bill.id === selectedBill.id
-          ? { ...bill, paid: bill.paid + amount }
+          ? {
+              ...bill,
+              paidAmount: newPaidAmount.toFixed(2),
+              outstandingAmount: newRemainingBalance.toFixed(2),
+              status: newStatus,
+            }
           : bill
       )
     );
 
     setPaymentAmount("");
-    setMessage("Payment recorded successfully.");
+    setNotes("");
+    setMessage("Demo payment recorded successfully.");
     setMessageType("success");
 
     setReceiptPayment({
@@ -674,11 +803,21 @@ export default function CollectorPage() {
       subscriberId: newPayment.subscriberId,
       billId: newPayment.billId,
       amount: newPayment.amount,
-      currency: "USD",
+      currency: selectedBill.currency,
       paymentDate: newPayment.date,
       receiptNumber: newPayment.id,
       notes: null,
       remainingBalance: newPayment.remainingBalance,
+      bill: {
+        billingMonth: formatBillingMonth(selectedBill.billingMonth),
+        totalAmount: toNumber(selectedBill.totalAmount),
+        currency: selectedBill.currency,
+        subscription: {
+          subscriber: {
+            fullName: selectedSubscriber.name,
+          },
+        },
+      },
     });
   }
 
@@ -689,10 +828,30 @@ export default function CollectorPage() {
 
     if (!originalPayment) return;
 
+    const originalBill = bills.find(
+      (bill) => bill.id === originalPayment.billId
+    );
+
+    const originalSubscriber = subscribers.find(
+      (subscriber) => subscriber.id === originalPayment.subscriberId
+    );
+
+    if (!originalBill || !originalSubscriber) return;
+
     setReceiptPayment({
       ...payment,
       subscriberId: originalPayment.subscriberId,
       remainingBalance: originalPayment.remainingBalance,
+      bill: {
+        billingMonth: formatBillingMonth(originalBill.billingMonth),
+        totalAmount: toNumber(originalBill.totalAmount),
+        currency: originalBill.currency,
+        subscription: {
+          subscriber: {
+            fullName: originalSubscriber.name,
+          },
+        },
+      },
     });
   }
 
@@ -837,7 +996,7 @@ export default function CollectorPage() {
 
               const routeOutstanding = bills
                 .filter((bill) =>
-                  route.subscriberIds.includes(bill.subscriberId)
+                  route.subscriberIds.includes(bill.subscriber.id)
                 )
                 .reduce(
                   (total, bill) => total + getBillBalance(bill),
@@ -1353,16 +1512,17 @@ export default function CollectorPage() {
                     selectedBill
                       ? {
                           id: selectedBill.id,
-                          billingMonth: selectedBill.period,
-                          totalAmount: selectedBill.total,
-                          paidTotal: selectedBill.paid,
-                          currency: "USD",
+                          billingMonth: formatBillingMonth(
+                            selectedBill.billingMonth
+                          ),
+                          totalAmount: selectedBill.totalAmount,
+                          paidAmount: selectedBill.paidAmount,
+                          currency: selectedBill.currency,
                         }
                       : null
                   }
                   selectedBillBalance={selectedBillBalance}
                   paymentAmount={paymentAmount}
-                  paymentMethod={paymentMethod}
                   notes={notes}
                   isSubmitting={isSubmitting}
                   paymentIsValid={paymentIsValid}
@@ -1374,7 +1534,6 @@ export default function CollectorPage() {
                     setMessageType("");
                     setReceiptPayment(null);
                   }}
-                  onPaymentMethodChange={setPaymentMethod}
                   onNotesChange={setNotes}
                   onSubmit={handleRecordPayment}
                   formatMoney={formatMoney}
@@ -1407,13 +1566,6 @@ export default function CollectorPage() {
       {/* RECEIPT DETAILS */}
       <ReceiptDetails
         payment={receiptPayment}
-        subscriberName={
-          subscribers.find(
-            (subscriber) =>
-              subscriber.id === receiptPayment?.subscriberId
-          )?.name ?? ""
-        }
-        bill={receiptBillDetails}
         formatMoney={formatMoney}
         formatDate={formatDate}
         onClose={() => setReceiptPayment(null)}
