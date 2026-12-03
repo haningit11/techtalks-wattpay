@@ -6,6 +6,7 @@ import {
   listPaymentsQuerySchema,
   paymentIdParamSchema,
   recordPaymentSchema,
+  type ParsedRecordPayment,
 } from "@/lib/validators/payment.schema";
 import {
   AuthError,
@@ -53,7 +54,8 @@ export type PaymentConflictReason =
   | "OVERPAYMENT"
   | "BILL_ALREADY_PAID"
   | "CONCURRENT_UPDATE"
-  | "RECEIPT_NUMBER_COLLISION";
+  | "RECEIPT_NUMBER_COLLISION"
+  | "IDEMPOTENCY_KEY_CONFLICT";
 
 export class PaymentConflictError extends Error {
   constructor(
@@ -133,6 +135,7 @@ export interface RecordPaymentResult {
   billStatus: BillStatus;
   paidTotal: Prisma.Decimal;
   remainingBalance: Prisma.Decimal;
+  replayed: boolean;
 }
 
 export interface CreatePaymentRecordInput {
@@ -141,6 +144,7 @@ export interface CreatePaymentRecordInput {
   currency: string;
   paymentDate: Date;
   receiptNumber: string;
+  idempotencyKey: string;
   recordedByUserId: string;
   notes: string | null;
 }
@@ -174,6 +178,7 @@ export interface PaymentRepository {
   findSubscriberRouteId(subscriberId: string): Promise<string | null>;
   findActiveAssignedRouteIds(userId: string): Promise<string[]>;
   sumPaymentsForBill(billId: string): Promise<Prisma.Decimal>;
+  findPaymentByIdempotencyKey(idempotencyKey: string): Promise<PaymentWithContext | null>;
   createPayment(data: CreatePaymentRecordInput): Promise<PaymentWithContext>;
   updateBillStatus(billId: string, expectedStatus: BillStatus, nextStatus: BillStatus): Promise<number>;
   createAuditLog(data: PaymentAuditInput): Promise<void>;
@@ -348,6 +353,13 @@ function makePrismaPaymentRepository(
       return result._sum.amount ?? new Prisma.Decimal(0);
     },
 
+    findPaymentByIdempotencyKey(idempotencyKey) {
+      return client.payment.findUnique({
+        where: { idempotencyKey },
+        include: PAYMENT_WITH_CONTEXT_INCLUDE,
+      });
+    },
+
     createPayment(data) {
       return client.payment.create({
         data,
@@ -436,6 +448,39 @@ function isUniqueConstraintError(error: unknown): boolean {
   );
 }
 
+async function resolveIdempotentReplay(
+  txRepo: PaymentRepository,
+  existing: PaymentWithContext,
+  collectorId: string,
+  bill: BillForPayment,
+  parsed: ParsedRecordPayment,
+): Promise<RecordPaymentResult> {
+  const payloadMatches =
+    existing.recordedByUserId === collectorId &&
+    existing.billId === bill.id &&
+    existing.amount.eq(parsed.amount) &&
+    (parsed.currency === undefined || parsed.currency === existing.currency) &&
+    existing.notes === parsed.notes;
+
+  if (!payloadMatches) {
+    throw new PaymentConflictError(
+      "This idempotency key has already been used for a different payment request.",
+      "IDEMPOTENCY_KEY_CONFLICT",
+    );
+  }
+
+  const paidTotal = await txRepo.sumPaymentsForBill(bill.id);
+  const remainingBalance = bill.totalAmount.minus(paidTotal);
+  return {
+    payment: existing,
+    receiptNumber: existing.receiptNumber,
+    billStatus: existing.bill.status,
+    paidTotal,
+    remainingBalance,
+    replayed: true,
+  };
+}
+
 /**
  * Records a full or partial payment for an unpaid/partially paid bill assigned to
  * the signed-in Payment Collector inside a row-locked atomic transaction.
@@ -470,6 +515,11 @@ export async function recordPayment(
         requireRouteAccess(bill.subscription.subscriber.routeId, assignedRouteIds);
         if (!bill.subscription.subscriber.route.isActive) {
           throw new AuthError("FORBIDDEN");
+        }
+
+        const existingByKey = await txRepo.findPaymentByIdempotencyKey(parsed.idempotencyKey);
+        if (existingByKey) {
+          return resolveIdempotentReplay(txRepo, existingByKey, collector.id, bill, parsed);
         }
 
         if (bill.status === BillStatus.PAID) {
@@ -517,6 +567,7 @@ export async function recordPayment(
           currency: bill.currency,
           paymentDate,
           receiptNumber,
+          idempotencyKey: parsed.idempotencyKey,
           recordedByUserId: collector.id,
           notes: parsed.notes,
         });
@@ -543,6 +594,7 @@ export async function recordPayment(
             paymentId: createdPayment.id,
             billId: bill.id,
             receiptNumber: createdPayment.receiptNumber,
+            idempotencyKey: parsed.idempotencyKey,
             amount: parsed.amount.toFixed(2),
             currency: bill.currency,
             paymentDate: paymentDate.toISOString(),
@@ -568,10 +620,26 @@ export async function recordPayment(
           billStatus: nextStatus,
           paidTotal,
           remainingBalance,
+          replayed: false,
         };
       });
     } catch (error) {
       if (isUniqueConstraintError(error)) {
+        const raced = await repository.findPaymentByIdempotencyKey(parsed.idempotencyKey);
+        if (raced) {
+          return await repository.withBillLock(parsed.billId, async (txRepo) => {
+            const bill = await txRepo.findBillForPayment(parsed.billId);
+            if (!bill) {
+              throw new PaymentNotFoundError("Bill not found.");
+            }
+            const assignedRouteIds = await txRepo.findActiveAssignedRouteIds(collector.id);
+            requireRouteAccess(bill.subscription.subscriber.routeId, assignedRouteIds);
+            if (!bill.subscription.subscriber.route.isActive) {
+              throw new AuthError("FORBIDDEN");
+            }
+            return resolveIdempotentReplay(txRepo, raced, collector.id, bill, parsed);
+          });
+        }
         if (attempt < MAX_RECEIPT_GENERATION_ATTEMPTS) {
           continue;
         }

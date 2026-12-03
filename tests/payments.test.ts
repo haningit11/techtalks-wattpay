@@ -4,6 +4,7 @@ import { BillStatus, SubscriptionStatus, type UserRole } from "@/generated/prism
 import {
   listPaymentsQuerySchema,
   paymentAmountSchema,
+  paymentIdempotencyKeySchema,
   paymentIdParamSchema,
   recordPaymentSchema,
 } from "@/lib/validators/payment.schema";
@@ -129,6 +130,7 @@ interface StoredPayment {
   currency: string;
   paymentDate: Date;
   receiptNumber: string;
+  idempotencyKey: string | null;
   recordedByUserId: string;
   notes: string | null;
   createdAt: Date;
@@ -426,9 +428,17 @@ function createStatefulRepository(
         .reduce((acc, payment) => acc.plus(payment.amount), new Prisma.Decimal(0));
     },
 
+    async findPaymentByIdempotencyKey(idempotencyKey) {
+      const payment = state.payments.find((entry) => entry.idempotencyKey === idempotencyKey);
+      return payment ? toPaymentWithContext(state, payment) : null;
+    },
+
     async createPayment(data: CreatePaymentRecordInput) {
       if (state.payments.some((payment) => payment.receiptNumber === data.receiptNumber)) {
         throw Object.assign(new Error("Unique constraint failed on receiptNumber"), { code: "P2002" });
+      }
+      if (state.payments.some((payment) => payment.idempotencyKey === data.idempotencyKey)) {
+        throw Object.assign(new Error("Unique constraint failed on idempotencyKey"), { code: "P2002" });
       }
       const id = `60000000-0000-4000-8000-${String(state.nextPaymentSeq++).padStart(12, "0")}`;
       const record: StoredPayment = {
@@ -438,6 +448,7 @@ function createStatefulRepository(
         currency: data.currency,
         paymentDate: data.paymentDate,
         receiptNumber: data.receiptNumber,
+        idempotencyKey: data.idempotencyKey,
         recordedByUserId: data.recordedByUserId,
         notes: data.notes,
         createdAt: data.paymentDate,
@@ -561,6 +572,9 @@ function seedMockPrisma(state: StoredState) {
       if (state.payments.some((payment) => payment.receiptNumber === data.receiptNumber)) {
         throw Object.assign(new Error("Unique constraint failed on receiptNumber"), { code: "P2002" });
       }
+      if (state.payments.some((payment) => payment.idempotencyKey === data.idempotencyKey)) {
+        throw Object.assign(new Error("Unique constraint failed on idempotencyKey"), { code: "P2002" });
+      }
       const id = `60000000-0000-4000-8000-${String(state.nextPaymentSeq++).padStart(12, "0")}`;
       const record: StoredPayment = {
         id,
@@ -569,6 +583,7 @@ function seedMockPrisma(state: StoredState) {
         currency: data.currency,
         paymentDate: data.paymentDate,
         receiptNumber: data.receiptNumber,
+        idempotencyKey: data.idempotencyKey,
         recordedByUserId: data.recordedByUserId,
         notes: data.notes,
         createdAt: data.paymentDate,
@@ -622,8 +637,12 @@ function seedMockPrisma(state: StoredState) {
   );
 
   mockPrisma.payment.findUnique.mockImplementation(
-    async ({ where }: { where: { id: string } }) => {
-      const payment = state.payments.find((entry) => entry.id === where.id);
+    async ({ where }: { where: { id?: string; idempotencyKey?: string } }) => {
+      const payment = where.id
+        ? state.payments.find((entry) => entry.id === where.id)
+        : where.idempotencyKey
+          ? state.payments.find((entry) => entry.idempotencyKey === where.idempotencyKey)
+          : undefined;
       return payment ? toPaymentWithContext(state, payment) : null;
     },
   );
@@ -664,59 +683,94 @@ describe("Payment request validation (SCRUM-104)", () => {
     expect(paymentAmountSchema.safeParse("1e5").success).toBe(false);
   });
 
-  it("rejects invalid UUIDs, notes over 500 chars, invalid currency codes, and server-owned fields", () => {
+  it("rejects invalid UUIDs, missing/invalid idempotency keys, notes over 500 chars, invalid currency codes, and server-owned/unknown fields", () => {
+    for (const badKey of [undefined, null, "", "   "]) {
+      const res = paymentIdempotencyKeySchema.safeParse(badKey);
+      expect(res.success).toBe(false);
+      if (!res.success) {
+        expect(res.error.issues[0]?.message).toBe("Idempotency key is required.");
+      }
+    }
+    expect(paymentIdempotencyKeySchema.safeParse(123).success).toBe(false);
+    expect(paymentIdempotencyKeySchema.safeParse("k".repeat(101)).success).toBe(false);
+    expect(paymentIdempotencyKeySchema.parse("  idem-key-1  ")).toBe("idem-key-1");
+
     expect(
-      recordPaymentSchema.safeParse({ billId: "not-a-uuid", amount: "20.00" }).success,
+      recordPaymentSchema.safeParse({ billId: IDS.bill1, amount: "20.00" }).success,
     ).toBe(false);
     expect(
-      recordPaymentSchema.safeParse({ billId: IDS.bill1, amount: "20.00", currency: "US" }).success,
-    ).toBe(false);
-    expect(
-      recordPaymentSchema.safeParse({ billId: IDS.bill1, amount: "20.00", notes: 123 }).success,
+      recordPaymentSchema.safeParse({
+        billId: "not-a-uuid",
+        amount: "20.00",
+        idempotencyKey: "k-bad-uuid",
+      }).success,
     ).toBe(false);
     expect(
       recordPaymentSchema.safeParse({
         billId: IDS.bill1,
         amount: "20.00",
+        idempotencyKey: "k-bad-curr",
+        currency: "US",
+      }).success,
+    ).toBe(false);
+    expect(
+      recordPaymentSchema.safeParse({
+        billId: IDS.bill1,
+        amount: "20.00",
+        idempotencyKey: "k-bad-notes",
+        notes: 123,
+      }).success,
+    ).toBe(false);
+    expect(
+      recordPaymentSchema.safeParse({
+        billId: IDS.bill1,
+        amount: "20.00",
+        idempotencyKey: "k-long-notes",
         notes: "a".repeat(501),
       }).success,
     ).toBe(false);
 
-    const serverOwnedFields = [
+    const extraFields = [
       { recordedByUserId: IDS.collectorA },
       { receiptNumber: "RCP-202611-FAKE0001" },
       { paymentDate: "2026-11-30T10:00:00.000Z" },
       { status: BillStatus.PAID },
       { id: "60000000-0000-4000-8000-000000000001" },
+      { paymentMethod: "CASH" },
     ];
-    for (const extra of serverOwnedFields) {
+    for (const extra of extraFields) {
       expect(
         recordPaymentSchema.safeParse({
           billId: IDS.bill1,
           amount: "20.00",
+          idempotencyKey: "k-extra-field",
           ...extra,
         }).success,
       ).toBe(false);
     }
   });
 
-  it("parses valid payment bodies, normalizes notes/currency, and validates query/id params", () => {
+  it("parses valid payment bodies, normalizes notes/currency/key, and validates query/id params", () => {
     const parsed = recordPaymentSchema.parse({
       billId: IDS.bill1,
       amount: "20.00",
+      idempotencyKey: "  idem-req-001  ",
       currency: " usd ",
       notes: "  Collected at door  ",
     });
     expect(parsed.amount.toFixed(2)).toBe("20.00");
+    expect(parsed.idempotencyKey).toBe("idem-req-001");
     expect(parsed.currency).toBe("USD");
     expect(parsed.notes).toBe("Collected at door");
 
     const minimal = recordPaymentSchema.parse({
       billId: IDS.bill1,
       amount: 26,
+      idempotencyKey: "idem-req-002",
       notes: "   ",
     });
     expect(minimal.amount.toFixed(2)).toBe("26.00");
+    expect(minimal.idempotencyKey).toBe("idem-req-002");
     expect(minimal.currency).toBeUndefined();
     expect(minimal.notes).toBeNull();
 
@@ -738,10 +792,11 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     const first = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: "20.00", notes: "First partial payment" },
+      { billId: IDS.bill1, amount: "20.00", idempotencyKey: "t04-p1", notes: "First partial payment" },
       { repository, now: () => new Date("2026-12-02T10:00:00.000Z") },
     );
 
+    expect(first.replayed).toBe(false);
     expect(first.billStatus).toBe(BillStatus.PARTIALLY_PAID);
     expect(first.payment.bill.status).toBe(BillStatus.PARTIALLY_PAID);
     expect(first.paidTotal.toFixed(2)).toBe("20.00");
@@ -753,10 +808,11 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     const second = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: 26, currency: "usd" },
+      { billId: IDS.bill1, amount: 26, idempotencyKey: "t04-p2", currency: "usd" },
       { repository, now: () => new Date("2026-12-02T10:05:00.000Z") },
     );
 
+    expect(second.replayed).toBe(false);
     expect(second.billStatus).toBe(BillStatus.PAID);
     expect(second.payment.bill.status).toBe(BillStatus.PAID);
     expect(second.paidTotal.toFixed(2)).toBe("46.00");
@@ -767,7 +823,11 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     expect(sharedStore.auditLogs).toHaveLength(2);
 
     await expect(
-      recordPayment(USERS.collectorA, { billId: IDS.bill1, amount: "1.00" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "1.00", idempotencyKey: "t04-over-paid" },
+        { repository },
+      ),
     ).rejects.toMatchObject({
       name: "PaymentConflictError",
       reason: "BILL_ALREADY_PAID",
@@ -783,7 +843,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     const p1 = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill3, amount: "0.10" },
+      { billId: IDS.bill3, amount: "0.10", idempotencyKey: "dec-1" },
       { repository },
     );
     expect(p1.remainingBalance.toFixed(2)).toBe("0.50");
@@ -791,7 +851,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     const p2 = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill3, amount: "0.20" },
+      { billId: IDS.bill3, amount: "0.20", idempotencyKey: "dec-2" },
       { repository },
     );
     expect(p2.paidTotal.toFixed(2)).toBe("0.30");
@@ -799,7 +859,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     const p3 = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill3, amount: "0.30" },
+      { billId: IDS.bill3, amount: "0.30", idempotencyKey: "dec-3" },
       { repository },
     );
     expect(p3.billStatus).toBe(BillStatus.PAID);
@@ -811,12 +871,16 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: "20.00" },
+      { billId: IDS.bill1, amount: "20.00", idempotencyKey: "rej-init" },
       { repository },
     );
 
     await expect(
-      recordPayment(USERS.collectorA, { billId: IDS.bill1, amount: "26.01" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "26.01", idempotencyKey: "rej-over" },
+        { repository },
+      ),
     ).rejects.toSatisfy(
       (err) => err instanceof PaymentConflictError && err.reason === "OVERPAYMENT",
     );
@@ -824,7 +888,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     await expect(
       recordPayment(
         USERS.collectorA,
-        { billId: IDS.bill1, amount: "10.00", currency: "EUR" },
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rej-curr", currency: "EUR" },
         { repository },
       ),
     ).rejects.toSatisfy(
@@ -832,7 +896,11 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     );
 
     await expect(
-      recordPayment(USERS.collectorA, { billId: IDS.missingId, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.missingId, amount: "10.00", idempotencyKey: "rej-missing" },
+        { repository },
+      ),
     ).rejects.toBeInstanceOf(PaymentNotFoundError);
 
     expect(sharedStore.payments).toHaveLength(1);
@@ -844,7 +912,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: "10.00" },
+      { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rcp-seed" },
       {
         repository,
         generateReceiptNumber: () => "RCP-202611-COLLIDE1",
@@ -855,7 +923,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     let idx = 0;
     const retried = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: "10.00" },
+      { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rcp-retry" },
       {
         repository,
         generateReceiptNumber: () => sequence[idx++] ?? "RCP-202611-FALLBACK",
@@ -868,7 +936,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     await expect(
       recordPayment(
         USERS.collectorA,
-        { billId: IDS.bill1, amount: "5.00" },
+        { billId: IDS.bill1, amount: "5.00", idempotencyKey: "rcp-exhaust" },
         { repository, generateReceiptNumber: receiptGenerator },
       ),
     ).rejects.toSatisfy(
@@ -879,7 +947,130 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     expect(sharedStore.payments).toHaveLength(2);
   });
 
-  it("T-20: serializes concurrent payments on the same bill lock so one succeeds and the second fails with OVERPAYMENT", async () => {
+  it("T-21: replays identical retries cleanly (even after PAID) and rejects reused keys with mismatched payloads", async () => {
+    const repository = createStatefulRepository(sharedStore, {
+      yieldInsideLock: () => new Promise((resolve) => setTimeout(resolve, 10)),
+    });
+
+    // Partial payment replay
+    const first = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill1, amount: "20.00", idempotencyKey: "t21-partial", notes: "Door cash" },
+      { repository },
+    );
+    const replayPartial = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill1, amount: 20, idempotencyKey: "t21-partial", currency: "usd", notes: "  Door cash  " },
+      { repository },
+    );
+
+    expect(first.replayed).toBe(false);
+    expect(replayPartial.replayed).toBe(true);
+    expect(replayPartial.payment.id).toBe(first.payment.id);
+    expect(replayPartial.receiptNumber).toBe(first.receiptNumber);
+    expect(replayPartial.paidTotal.toFixed(2)).toBe("20.00");
+    expect(replayPartial.remainingBalance.toFixed(2)).toBe("26.00");
+    expect(sharedStore.payments).toHaveLength(1);
+    expect(sharedStore.auditLogs).toHaveLength(1);
+
+    // Mismatched amount, notes, currency, billId, or collector triggers IDEMPOTENCY_KEY_CONFLICT
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "21.00", idempotencyKey: "t21-partial", notes: "Door cash" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "IDEMPOTENCY_KEY_CONFLICT",
+    );
+
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "20.00", idempotencyKey: "t21-partial", notes: "Changed" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "IDEMPOTENCY_KEY_CONFLICT",
+    );
+
+    sharedStore.bills.set(
+      IDS.bill3,
+      makeBill({ id: IDS.bill3, totalAmount: new Prisma.Decimal("50.00"), routeId: IDS.routeA }),
+    );
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "20.00", idempotencyKey: "t21-partial", notes: "Door cash" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "IDEMPOTENCY_KEY_CONFLICT",
+    );
+
+    // Replaying a full payment after the bill is already PAID still returns the original receipt
+    const full = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill1, amount: "26.00", idempotencyKey: "t21-settle" },
+      { repository },
+    );
+    expect(full.billStatus).toBe(BillStatus.PAID);
+
+    const replayAfterPaid = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill1, amount: "26.00", idempotencyKey: "t21-settle" },
+      { repository },
+    );
+    expect(replayAfterPaid.replayed).toBe(true);
+    expect(replayAfterPaid.payment.id).toBe(full.payment.id);
+    expect(replayAfterPaid.receiptNumber).toBe(full.receiptNumber);
+    expect(replayAfterPaid.billStatus).toBe(BillStatus.PAID);
+    expect(sharedStore.payments).toHaveLength(2);
+    expect(sharedStore.auditLogs).toHaveLength(2);
+
+    // Concurrent duplicate retries with the same idempotencyKey produce exactly one payment
+    const concurrentSameKey = await Promise.all([
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "15.00", idempotencyKey: "t21-concurrent-same" },
+        { repository },
+      ),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "15.00", idempotencyKey: "t21-concurrent-same" },
+        { repository },
+      ),
+    ]);
+    expect(concurrentSameKey.filter((r) => !r.replayed)).toHaveLength(1);
+    expect(concurrentSameKey.filter((r) => r.replayed)).toHaveLength(1);
+    expect(concurrentSameKey[0].payment.id).toBe(concurrentSameKey[1].payment.id);
+    expect(concurrentSameKey[0].receiptNumber).toBe(concurrentSameKey[1].receiptNumber);
+
+    // Concurrent requests using the same key across two DIFFERENT bills resolve via P2002 to IDEMPOTENCY_KEY_CONFLICT
+    const crossBillResults = await Promise.allSettled([
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "10.00", idempotencyKey: "t21-cross-bill" },
+        { repository },
+      ),
+      recordPayment(
+        USERS.collectorB,
+        { billId: IDS.bill2, amount: "10.00", idempotencyKey: "t21-cross-bill" },
+        { repository },
+      ),
+    ]);
+    expect(crossBillResults.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const crossRejected = crossBillResults.filter((r) => r.status === "rejected");
+    expect(crossRejected).toHaveLength(1);
+    if (crossRejected[0]?.status === "rejected") {
+      expect(crossRejected[0].reason).toBeInstanceOf(PaymentConflictError);
+      expect((crossRejected[0].reason as PaymentConflictError).reason).toBe(
+        "IDEMPOTENCY_KEY_CONFLICT",
+      );
+    }
+  });
+
+  it("T-20: serializes concurrent payments with different keys on the same bill lock so one succeeds and the second fails with OVERPAYMENT", async () => {
     sharedStore.bills.set(
       IDS.bill3,
       makeBill({ id: IDS.bill3, totalAmount: new Prisma.Decimal("50.00"), routeId: IDS.routeA }),
@@ -889,8 +1080,16 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     });
 
     const results = await Promise.allSettled([
-      recordPayment(USERS.collectorA, { billId: IDS.bill3, amount: "35.00" }, { repository }),
-      recordPayment(USERS.collectorA, { billId: IDS.bill3, amount: "35.00" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "35.00", idempotencyKey: "t20-c1" },
+        { repository },
+      ),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "35.00", idempotencyKey: "t20-c2" },
+        { repository },
+      ),
     ]);
 
     const fulfilled = results.filter((r) => r.status === "fulfilled");
@@ -920,7 +1119,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     await expect(
       recordPayment(
         USERS.collectorA,
-        { billId: IDS.bill1, amount: "20.00" },
+        { billId: IDS.bill1, amount: "20.00", idempotencyKey: "t23-retry-1" },
         { repository: statusFailureRepo },
       ),
     ).rejects.toThrow("Simulated DB failure before bill status update");
@@ -942,7 +1141,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     await expect(
       recordPayment(
         USERS.collectorA,
-        { billId: IDS.bill1, amount: "20.00" },
+        { billId: IDS.bill1, amount: "20.00", idempotencyKey: "t23-retry-1" },
         { repository: auditFailureRepo },
       ),
     ).rejects.toThrow("Simulated audit log write failure");
@@ -954,7 +1153,7 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     failAudit = false;
     const recovery = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: "20.00" },
+      { billId: IDS.bill1, amount: "20.00", idempotencyKey: "t23-retry-1" },
       { repository: auditFailureRepo },
     );
     expect(recovery.billStatus).toBe(BillStatus.PARTIALLY_PAID);
@@ -966,24 +1165,44 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     const repository = createStatefulRepository(sharedStore);
 
     await expect(
-      recordPayment(null, { billId: IDS.bill1, amount: "10.00" }, { repository }),
+      recordPayment(
+        null,
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rbac-1" },
+        { repository },
+      ),
     ).rejects.toMatchObject({ code: "UNAUTHENTICATED", status: 401 });
 
     await expect(
-      recordPayment(USERS.operator, { billId: IDS.bill1, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.operator,
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rbac-2" },
+        { repository },
+      ),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
 
     await expect(
-      recordPayment(USERS.reader, { billId: IDS.bill1, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.reader,
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rbac-3" },
+        { repository },
+      ),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
 
     await expect(
-      recordPayment(USERS.subscriber1, { billId: IDS.bill1, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.subscriber1,
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rbac-4" },
+        { repository },
+      ),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
 
     // Collector A is not assigned to Route B (bill2)
     await expect(
-      recordPayment(USERS.collectorA, { billId: IDS.bill2, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill2, amount: "10.00", idempotencyKey: "rbac-5" },
+        { repository },
+      ),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
 
     // Deactivated collector loses access immediately even with an active cookie
@@ -994,7 +1213,11 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
       subscriberIsActive: null,
     });
     await expect(
-      recordPayment(USERS.collectorA, { billId: IDS.bill1, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rbac-6" },
+        { repository },
+      ),
     ).rejects.toBeInstanceOf(AuthError);
 
     // Inactive collection route is rejected
@@ -1007,7 +1230,11 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
     const bill1 = sharedStore.bills.get(IDS.bill1)!;
     bill1.routeIsActive = false;
     await expect(
-      recordPayment(USERS.collectorA, { billId: IDS.bill1, amount: "10.00" }, { repository }),
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "10.00", idempotencyKey: "rbac-7" },
+        { repository },
+      ),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
   });
 
@@ -1016,12 +1243,12 @@ describe("Payment and receipt service (SCRUM-105 / T-04, T-20, T-23)", () => {
 
     const pRouteA = await recordPayment(
       USERS.collectorA,
-      { billId: IDS.bill1, amount: "20.00" },
+      { billId: IDS.bill1, amount: "20.00", idempotencyKey: "scope-a" },
       { repository },
     );
     const pRouteB = await recordPayment(
       USERS.collectorB,
-      { billId: IDS.bill2, amount: "30.00" },
+      { billId: IDS.bill2, amount: "30.00", idempotencyKey: "scope-b" },
       { repository },
     );
 
@@ -1116,13 +1343,13 @@ describe("Payment API route handlers (SCRUM-106)", () => {
     expect(itemExports.DELETE).toBeUndefined();
   });
 
-  it("POST /api/payments creates a payment, returns formatted totals, and maps domain/auth/validation errors", async () => {
+  it("POST /api/payments creates a payment, handles idempotent retries (200) & conflicts (409), and maps validation/auth errors", async () => {
     mockAuth.mockResolvedValueOnce(null);
     const unauthRes = await postPaymentHandler(
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "20.00" }),
+        body: JSON.stringify({ billId: IDS.bill1, amount: "20.00", idempotencyKey: "api-unauth" }),
       }),
     );
     expect(unauthRes.status).toBe(401);
@@ -1132,7 +1359,7 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "20.00" }),
+        body: JSON.stringify({ billId: IDS.bill1, amount: "20.00", idempotencyKey: "api-forb" }),
       }),
     );
     expect(forbiddenRoleRes.status).toBe(403);
@@ -1149,11 +1376,35 @@ describe("Payment API route handlers (SCRUM-106)", () => {
     expect(invalidJsonRes.status).toBe(400);
     expect((await invalidJsonRes.json()).error.code).toBe("INVALID_INPUT");
 
+    const missingKeyRes = await postPaymentHandler(
+      new Request("http://localhost/api/payments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ billId: IDS.bill1, amount: "20.00" }),
+      }),
+    );
+    expect(missingKeyRes.status).toBe(400);
+    expect((await missingKeyRes.json()).error.code).toBe("INVALID_INPUT");
+
+    const unsupportedMethodFieldRes = await postPaymentHandler(
+      new Request("http://localhost/api/payments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "20.00",
+          idempotencyKey: "api-bad-field",
+          paymentMethod: "CASH",
+        }),
+      }),
+    );
+    expect(unsupportedMethodFieldRes.status).toBe(400);
+
     const zeroRes = await postPaymentHandler(
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "0" }),
+        body: JSON.stringify({ billId: IDS.bill1, amount: "0", idempotencyKey: "api-zero" }),
       }),
     );
     expect(zeroRes.status).toBe(400);
@@ -1163,7 +1414,12 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "10.00", currency: "EUR" }),
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "10.00",
+          idempotencyKey: "api-curr",
+          currency: "EUR",
+        }),
       }),
     );
     expect(currencyMismatchRes.status).toBe(400);
@@ -1175,7 +1431,11 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.missingId, amount: "10.00" }),
+        body: JSON.stringify({
+          billId: IDS.missingId,
+          amount: "10.00",
+          idempotencyKey: "api-missing",
+        }),
       }),
     );
     expect(missingBillRes.status).toBe(404);
@@ -1184,7 +1444,12 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "20.00", notes: "Door cash" }),
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "20.00",
+          idempotencyKey: "api-p1",
+          notes: "Door cash",
+        }),
       }),
     );
     expect(createdRes.status).toBe(201);
@@ -1195,11 +1460,51 @@ describe("Payment API route handlers (SCRUM-106)", () => {
     expect(createdJson.data.remainingBalance).toBe("26.00");
     expect(createdJson.data.receiptNumber).toMatch(/^RCP-202611-[0-9A-F]{8}$/);
 
+    // Identical retry returns 200 OK with the exact same payment & receipt
+    const replayRes = await postPaymentHandler(
+      new Request("http://localhost/api/payments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "20.00",
+          idempotencyKey: "api-p1",
+          notes: "Door cash",
+        }),
+      }),
+    );
+    expect(replayRes.status).toBe(200);
+    const replayJson = await replayRes.json();
+    expect(replayJson.data.payment.id).toBe(createdJson.data.payment.id);
+    expect(replayJson.data.receiptNumber).toBe(createdJson.data.receiptNumber);
+    expect(replayJson.data.paidTotal).toBe("20.00");
+    expect(replayJson.data.remainingBalance).toBe("26.00");
+
+    // Reusing the same idempotencyKey with a different amount returns 409 IDEMPOTENCY_KEY_CONFLICT
+    const keyConflictRes = await postPaymentHandler(
+      new Request("http://localhost/api/payments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "15.00",
+          idempotencyKey: "api-p1",
+          notes: "Door cash",
+        }),
+      }),
+    );
+    expect(keyConflictRes.status).toBe(409);
+    expect((await keyConflictRes.json()).error.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
+
     const overpaymentRes = await postPaymentHandler(
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "30.00" }),
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "30.00",
+          idempotencyKey: "api-overpay",
+        }),
       }),
     );
     expect(overpaymentRes.status).toBe(409);
@@ -1210,7 +1515,11 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "26.00" }),
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "26.00",
+          idempotencyKey: "api-settle",
+        }),
       }),
     );
     expect(settleRes.status).toBe(201);
@@ -1220,7 +1529,11 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "5.00" }),
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "5.00",
+          idempotencyKey: "api-after-paid",
+        }),
       }),
     );
     expect(alreadyPaidRes.status).toBe(409);
@@ -1233,7 +1546,11 @@ describe("Payment API route handlers (SCRUM-106)", () => {
       new Request("http://localhost/api/payments", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ billId: IDS.bill1, amount: "5.00" }),
+        body: JSON.stringify({
+          billId: IDS.bill1,
+          amount: "5.00",
+          idempotencyKey: "api-internal-err",
+        }),
       }),
     );
     consoleErrorSpy.mockRestore();
@@ -1251,7 +1568,11 @@ describe("Payment API route handlers (SCRUM-106)", () => {
         new Request("http://localhost/api/payments", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ billId: IDS.bill1, amount: "20.00" }),
+          body: JSON.stringify({
+            billId: IDS.bill1,
+            amount: "20.00",
+            idempotencyKey: "api-get-a",
+          }),
         }),
       )
     ).json();
@@ -1263,7 +1584,11 @@ describe("Payment API route handlers (SCRUM-106)", () => {
         new Request("http://localhost/api/payments", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ billId: IDS.bill2, amount: "30.00" }),
+          body: JSON.stringify({
+            billId: IDS.bill2,
+            amount: "30.00",
+            idempotencyKey: "api-get-b",
+          }),
         }),
       )
     ).json();

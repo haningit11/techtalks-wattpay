@@ -6,6 +6,7 @@ import { billingMonthSchema } from "@/lib/validators/reading.schema";
 const DECIMAL_12_2_REGEX = /^\d{1,10}(?:\.\d{1,2})?$/;
 const CURRENCY_CODE_REGEX = /^[A-Z]{3}$/;
 const MAX_PAYMENT_NOTES_LENGTH = 500;
+const MAX_IDEMPOTENCY_KEY_LENGTH = 100;
 
 /**
  * Validates a payment amount (`DECIMAL(12, 2)`, strictly > 0) without
@@ -114,9 +115,40 @@ export const paymentNotesSchema = z
     return trimmed.length === 0 ? null : trimmed;
   });
 
+/**
+ * Validates the required client-supplied idempotency key (`VARCHAR(100)`) so
+ * retried submissions replay safely without creating duplicate payments.
+ */
+export const paymentIdempotencyKeySchema = z
+  .string({
+    error: (issue) =>
+      issue.input == null
+        ? "Idempotency key is required."
+        : "Idempotency key must be a non-empty string.",
+  })
+  .transform((raw, ctx) => {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Idempotency key is required.",
+      });
+      return z.NEVER;
+    }
+    if (trimmed.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Idempotency key cannot exceed ${MAX_IDEMPOTENCY_KEY_LENGTH} characters.`,
+      });
+      return z.NEVER;
+    }
+    return trimmed;
+  });
+
 export const recordPaymentSchema = z.strictObject({
   billId: z.uuid("Invalid bill ID."),
   amount: paymentAmountSchema,
+  idempotencyKey: paymentIdempotencyKeySchema,
   currency: paymentCurrencySchema.optional(),
   notes: paymentNotesSchema.optional().transform((value) => value ?? null),
 });

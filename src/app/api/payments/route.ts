@@ -108,7 +108,7 @@ export async function POST(request: Request): Promise<Response> {
           remainingBalance: result.remainingBalance.toFixed(2),
         },
       },
-      { status: 201 },
+      { status: result.replayed ? 200 : 201 },
     );
   } catch (error) {
     return errorResponse(error);
