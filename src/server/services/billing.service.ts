@@ -14,6 +14,12 @@ function toMonthDate(month: string) {
   return new Date(`${month}T00:00:00.000Z`);
 }
 
+// "2026-11-01" → the last day of that month (2026-11-30)
+function lastDayOfMonth(month: string) {
+  const start = toMonthDate(month);
+  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0));
+}
+
 // Prisma error codes: P2002 = duplicate blocked, P2034 = conflict with another transaction
 function errorCode(error: unknown) {
   return typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
@@ -131,10 +137,18 @@ export async function generateMonthlyBills(month: string, actorId: string): Prom
 
   // Active subscriptions with NO reading this month are reported too
   const withReading = new Set(readings.map((reading) => reading.subscriptionId));
+// Subscriptions that were running DURING this month: started on or before its last day,
+  // and not ended before its first day. ENDED ones still count for months they were active
+  // (historical billing); INACTIVE (suspended) ones are not expected to have a reading.
   const activeSubscriptions = await prisma.subscription.findMany({
-    where: { status: "ACTIVE" },
+    where: {
+      status: { in: ["ACTIVE", "ENDED"] },
+      startDate: { lte: lastDayOfMonth(month) },
+      OR: [{ endDate: null }, { endDate: { gte: billingMonth } }],
+    },
     select: { id: true },
   });
+  
   for (const subscription of activeSubscriptions) {
     if (!withReading.has(subscription.id)) {
       summary.skipped.push({ subscriptionId: subscription.id, reason: "NO_READING" });

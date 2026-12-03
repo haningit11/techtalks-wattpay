@@ -179,6 +179,22 @@ describe("Bill generation", () => {
     expect(summary.created).toHaveLength(1);
   });
 
+  it("only counts subscriptions that were running during the billing month", async () => {
+    useReadings();
+
+    await generateMonthlyBills("2026-11-01", OPERATOR_ID);
+
+    expect(prismaMock.subscription.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          status: { in: ["ACTIVE", "ENDED"] },
+          startDate: { lte: new Date("2026-11-30T00:00:00.000Z") },
+          OR: [{ endDate: null }, { endDate: { gte: new Date("2026-11-01T00:00:00.000Z") } }],
+        },
+      }),
+    );
+  });
+
   it("reports NO_TARIFF when no tariff matches", async () => {
     useReadings(reading());
     prismaMock.tariff.findFirst.mockResolvedValueOnce(null);
