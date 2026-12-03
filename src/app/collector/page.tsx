@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Search,
   Users,
@@ -42,7 +42,10 @@ import Input from "@/ui/components/forms/Input";
 import StatusBadge from "@/ui/components/feedback/StatusBadge";
 import EmptyState from "@/ui/components/feedback/EmptyState";
 
-import type { Bill as ApiBill } from "@/types/billing";
+import type {
+  Bill as ApiBill,
+  CreatePaymentResponse,
+} from "@/types/billing";
 
 /* =========================================================
    TYPES
@@ -77,6 +80,9 @@ type Payment = {
   billId: string;
   amount: number;
   date: string;
+  currency?: string;
+  receiptNumber?: string;
+  notes?: string | null;
   remainingBalance?: number;
 };
 
@@ -467,7 +473,16 @@ export default function CollectorPage() {
 
   const [paymentAmount, setPaymentAmount] = useState("");
   const [notes, setNotes] = useState("");
-  const isSubmitting = false;
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const pendingPaymentRef = useRef<{
+  billId: string;
+  amount: string;
+  notes: string;
+  idempotencyKey: string;
+} | null>(null);
+
+
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<
@@ -521,21 +536,21 @@ export default function CollectorPage() {
     }));
 
   const subscriberPayments: CollectorPaymentHistoryRecord[] = payments
-    .filter(
-      (payment) => payment.subscriberId === selectedSubscriberId
-    )
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .map((payment) => ({
-      id: payment.id,
-      subscriberId: payment.subscriberId,
-      billId: payment.billId,
-      amount: payment.amount,
-      currency: "USD",
-      paymentDate: payment.date,
-      receiptNumber: payment.id,
-      notes: null,
-      remainingBalance: payment.remainingBalance,
-    }));
+  .filter(
+    (payment) => payment.subscriberId === selectedSubscriberId
+  )
+  .sort((a, b) => b.date.localeCompare(a.date))
+  .map((payment) => ({
+    id: payment.id,
+    subscriberId: payment.subscriberId,
+    billId: payment.billId,
+    amount: payment.amount,
+    currency: payment.currency ?? "USD",
+    paymentDate: payment.date,
+    receiptNumber: payment.receiptNumber ?? payment.id,
+    notes: payment.notes ?? null,
+    remainingBalance: payment.remainingBalance,
+  }));
 
   /* =========================================================
      ROUTE STATISTICS
@@ -725,101 +740,178 @@ export default function CollectorPage() {
     }));
   }
 
-  function handleRecordPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function handleRecordPayment(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
 
-    if (!selectedSubscriber || !selectedBill) return;
+  if (isSubmitting || !selectedSubscriber || !selectedBill) return;
 
-    const amount = Number(paymentAmount);
-    const remainingBalance = getBillBalance(selectedBill);
+  // Never submit the hardcoded demo bills to the real API.
+  const isDemoBill = initialBills.some(
+    (bill) => bill.id === selectedBill.id
+  );
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setMessage("Enter a payment amount greater than zero.");
-      setMessageType("error");
-      return;
-    }
-
-    if (amount > remainingBalance) {
-      setMessage(
-        `Payment cannot exceed the remaining balance of ${formatMoney(
-          remainingBalance,
-          selectedBill.currency
-        )}.`
-      );
-      setMessageType("error");
-      return;
-    }
-
-    const newRemainingBalance = Math.max(
-      remainingBalance - amount,
-      0
+  if (isDemoBill) {
+    setMessage(
+      "These are demo bills. Real payment recording will be available when the Bills API is connected."
     );
+    setMessageType("error");
+    return;
+  }
 
-    const newPaidAmount =
-      toNumber(selectedBill.paidAmount) + amount;
+  const amount = Number(paymentAmount);
+  const remainingBalance = getBillBalance(selectedBill);
+  const normalizedAmount = amount.toFixed(2);
+  const normalizedNotes = notes.trim();
 
-    const newStatus: BillStatus =
-      newRemainingBalance === 0
-        ? "PAID"
-        : newPaidAmount > 0
-          ? "PARTIALLY_PAID"
-          : "UNPAID";
+  if (!Number.isFinite(amount) || amount <= 0) {
+    setMessage("Enter a payment amount greater than zero.");
+    setMessageType("error");
+    return;
+  }
+
+  if (amount > remainingBalance) {
+    setMessage(
+      `Payment cannot exceed the remaining balance of ${formatMoney(
+        remainingBalance,
+        selectedBill.currency
+      )}.`
+    );
+    setMessageType("error");
+    return;
+  }
+
+  // Reuse the same key when retrying an identical payment.
+  // A changed bill, amount, or note gets a new key.
+  const pendingPayment = pendingPaymentRef.current;
+
+  const idempotencyKey =
+    pendingPayment &&
+    pendingPayment.billId === selectedBill.id &&
+    pendingPayment.amount === normalizedAmount &&
+    pendingPayment.notes === normalizedNotes
+      ? pendingPayment.idempotencyKey
+      : crypto.randomUUID();
+
+  pendingPaymentRef.current = {
+    billId: selectedBill.id,
+    amount: normalizedAmount,
+    notes: normalizedNotes,
+    idempotencyKey,
+  };
+
+  setIsSubmitting(true);
+  setMessage("");
+  setMessageType("");
+
+  try {
+    const response = await fetch("/api/payments", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        billId: selectedBill.id,
+        amount: normalizedAmount,
+        idempotencyKey,
+        ...(normalizedNotes ? { notes: normalizedNotes } : {}),
+      }),
+    });
+
+    const result =
+      (await response.json()) as CreatePaymentResponse;
+
+    if (!result.success) {
+      setMessage(result.error.message || "Unable to record payment.");
+      setMessageType("error");
+      return;
+    }
+
+    if (!response.ok) {
+      setMessage("The payment could not be recorded. Please try again.");
+      setMessageType("error");
+      return;
+    }
+
+    const data = result.data;
+    const recordedPayment = data.payment;
+    const subscriberId =
+      recordedPayment.bill.subscription.subscriber.id;
+
+    const paymentDate = recordedPayment.paymentDate.slice(0, 10);
+    const newRemainingBalance = toNumber(data.remainingBalance);
 
     const newPayment: Payment = {
-      id: `PAY-${crypto.randomUUID()}`,
-      subscriberId: selectedSubscriber.id,
-      billId: selectedBill.id,
-      amount,
-      date: getTodayDate(),
+      id: recordedPayment.id,
+      subscriberId,
+      billId: recordedPayment.billId,
+      amount: toNumber(recordedPayment.amount),
+      date: paymentDate,
+      currency: recordedPayment.currency,
+      receiptNumber: data.receiptNumber,
+      notes: recordedPayment.notes,
       remainingBalance: newRemainingBalance,
     };
 
-    // DEMO ONLY:
-    // This updates local mock data. It does not save a payment
-    // to the backend. The real implementation will use POST /api/payments.
-
+    // Use the server's confirmed payment and balance values.
     setPayments((previous) => [newPayment, ...previous]);
 
     setBills((previous) =>
       previous.map((bill) =>
-        bill.id === selectedBill.id
+        bill.id === recordedPayment.billId
           ? {
               ...bill,
-              paidAmount: newPaidAmount.toFixed(2),
-              outstandingAmount: newRemainingBalance.toFixed(2),
-              status: newStatus,
+              paidAmount: data.paidTotal,
+              outstandingAmount: data.remainingBalance,
+              status: data.billStatus,
             }
           : bill
       )
     );
 
-    setPaymentAmount("");
-    setNotes("");
-    setMessage("Demo payment recorded successfully.");
-    setMessageType("success");
-
     setReceiptPayment({
-      id: newPayment.id,
-      subscriberId: newPayment.subscriberId,
-      billId: newPayment.billId,
-      amount: newPayment.amount,
-      currency: selectedBill.currency,
-      paymentDate: newPayment.date,
-      receiptNumber: newPayment.id,
-      notes: null,
-      remainingBalance: newPayment.remainingBalance,
+      id: recordedPayment.id,
+      subscriberId,
+      billId: recordedPayment.billId,
+      amount: toNumber(recordedPayment.amount),
+      currency: recordedPayment.currency,
+      paymentDate,
+      receiptNumber: data.receiptNumber,
+      notes: recordedPayment.notes,
+      remainingBalance: newRemainingBalance,
       bill: {
-        billingMonth: formatBillingMonth(selectedBill.billingMonth),
-        totalAmount: toNumber(selectedBill.totalAmount),
-        currency: selectedBill.currency,
+        billingMonth: formatBillingMonth(
+          recordedPayment.bill.billingMonth
+        ),
+        totalAmount: toNumber(recordedPayment.bill.totalAmount),
+        currency: recordedPayment.bill.currency,
         subscription: {
           subscriber: {
-            fullName: selectedSubscriber.name,
+            fullName:
+              recordedPayment.bill.subscription.subscriber.fullName,
           },
         },
       },
     });
+
+    pendingPaymentRef.current = null;
+
+    setPaymentAmount("");
+    setNotes("");
+    setMessage(
+      `Payment recorded successfully. Receipt: ${data.receiptNumber}`
+    );
+    setMessageType("success");
+  } catch {
+    // Keep the idempotency key so an identical retry cannot
+    // accidentally create a duplicate payment.
+    setMessage(
+      "A network error occurred. Please retry the same payment."
+    );
+    setMessageType("error");
+  } finally {
+    setIsSubmitting(false);
   }
+}
 
   function handleViewReceipt(payment: PaymentHistoryRecord) {
     const originalPayment = payments.find(
