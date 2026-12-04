@@ -66,16 +66,16 @@ describe("operator dashboard integration", () => {
     await controller.load("2026-12");
     expect(fetcher).toHaveBeenCalledWith("/api/dashboard?billingMonth=2026-12-01", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     const html = view(controller.getState());
-for (const text of [
-  "Total billed",
-  "Payments received during this month",
-  "Outstanding balance",
-  "USD 100.00",
-  "USD 60.00",
-  "LBP 9000000000000000.50"
-]) {
-  expect(html).toContain(text);
-}
+    for (const text of [
+      "Total billed",
+      "Payments received during this month",
+      "Outstanding balance",
+      "USD 100.00",
+      "USD 60.00",
+      "LBP 9000000000000000.50"
+    ]) {
+      expect(html).toContain(text);
+    }
   });
   it("loads new months and retries errors", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(success(data)).mockResolvedValueOnce(response({}, 503)).mockResolvedValueOnce(success({ ...empty, billingMonth: "2027-01-01" }));
