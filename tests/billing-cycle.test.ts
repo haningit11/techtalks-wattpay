@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ZodError } from "zod";
 import { Prisma } from "@/generated/prisma/client";
-import { BillStatus } from "@/generated/prisma/enums";
+import { BillStatus, ReadingStatus } from "@/generated/prisma/enums";
 import { AuthError } from "@/server/auth/guards";
 import {
   addCentsStrings,
   build300BillCycleFixture,
   buildAlNourAcceptanceFixture,
+  buildPrdAlNour5SubscriberFixture,
   computeExpectedBillAmounts,
   createBillingCycleTestStore,
   CYCLE_BILLING_MONTH_DATE,
@@ -569,6 +571,161 @@ describe("TDD §8.3 Primary MVP Acceptance Test (Route A — Al-Nour)", () => {
 });
 
 /* ============================================================================
+   5B. PRD §6 Primary MVP Acceptance Test (Route A — Al-Nour, 5 subscribers S1–S5)
+   ============================================================================ */
+describe("PRD §6 Primary MVP Acceptance Test (Route A — Al-Nour, 5 subscribers S1–S5)", () => {
+  it("runs S1–S5 end-to-end with S5 flagged 850 -> 950 review and $293.00 / $147.50 / $145.50 totals", async () => {
+    const prd = buildPrdAlNour5SubscriberFixture();
+    const store = createBillingCycleTestStore(prd.dataset);
+    prismaRef.current = store.prismaClient;
+
+    // 1. Initial bill run while S5 (850.000) is FLAGGED -> 4 bills created, S5 skipped (READING_FLAGGED)
+    const initialRun = await generateMonthlyBills(CYCLE_BILLING_MONTH_STR, prd.actors.operator.id);
+    expect(initialRun.created).toHaveLength(4);
+    expect(initialRun.alreadyBilled).toHaveLength(0);
+    expect(initialRun.skipped).toEqual([
+      { subscriptionId: prd.ids.s5SubscriptionId, reason: "READING_FLAGGED" },
+    ]);
+
+    // 2. Operator resolves S5 (850.000 preserved, approvedValue = 950.000 -> 50.000 kWh), re-runs billing
+    const s5Reading = store.meterReadings.find((r) => r.subscriptionId === prd.ids.s5SubscriptionId)!;
+    expect(s5Reading.submittedValue.toFixed(3)).toBe("850.000");
+    s5Reading.status = ReadingStatus.RESOLVED;
+    s5Reading.approvedValue = new Prisma.Decimal("950.000");
+    s5Reading.consumptionKwh = new Prisma.Decimal("50.000");
+
+    const postReviewRun = await generateMonthlyBills(CYCLE_BILLING_MONTH_STR, prd.actors.operator.id);
+    expect(postReviewRun.created).toEqual([
+      { billId: expect.any(String), subscriptionId: prd.ids.s5SubscriptionId },
+    ]);
+    expect(postReviewRun.alreadyBilled).toHaveLength(4);
+    expect(postReviewRun.skipped).toHaveLength(0);
+
+    // 3. Repeat bill run creates 0 duplicate bills
+    const repeatRun = await generateMonthlyBills(CYCLE_BILLING_MONTH_STR, prd.actors.operator.id);
+    expect(repeatRun.created).toHaveLength(0);
+    expect(repeatRun.alreadyBilled).toHaveLength(5);
+    expect(store.bills).toHaveLength(5);
+
+    const billBySub = new Map(store.bills.map((b) => [b.subscriptionId, b]));
+    const s1Bill = billBySub.get(prd.ids.s1SubscriptionId)!;
+    const s2Bill = billBySub.get(prd.ids.s2SubscriptionId)!;
+    const s3Bill = billBySub.get(prd.ids.s3SubscriptionId)!;
+    const s4Bill = billBySub.get(prd.ids.s4SubscriptionId)!;
+    const s5Bill = billBySub.get(prd.ids.s5SubscriptionId)!;
+
+    expect(s1Bill.totalAmount.toFixed(2)).toBe(prd.expected.s1Total); // 77.50
+    expect(s2Bill.totalAmount.toFixed(2)).toBe(prd.expected.s2Total); // 46.00
+    expect(s3Bill.totalAmount.toFixed(2)).toBe(prd.expected.s3Total); // 100.00
+    expect(s4Bill.totalAmount.toFixed(2)).toBe(prd.expected.s4Total); // 37.00
+    expect(s5Bill.totalAmount.toFixed(2)).toBe(prd.expected.s5Total); // 32.50
+    expect(s5Bill.previousReadingSnapshot.toFixed(3)).toBe("900.000");
+    expect(s5Bill.currentReadingSnapshot.toFixed(3)).toBe("950.000");
+    expect(s5Bill.consumptionKwh.toFixed(3)).toBe("50.000");
+    expect(s5Reading.submittedValue.toFixed(3)).toBe("850.000");
+    expect(s5Reading.approvedValue.toFixed(3)).toBe("950.000");
+
+    // 4. Collector records S1=$77.50, S2=$20.00, S3=$50.00 with 3 unique receipts
+    const payS1 = await recordPayment(
+      prd.actors.collectorA,
+      { billId: s1Bill.id, amount: "77.50", idempotencyKey: makeUuid("93000001", 1) },
+      { repository: store.paymentRepository },
+    );
+    expect(payS1.billStatus).toBe(BillStatus.PAID);
+    expect(payS1.remainingBalance.toFixed(2)).toBe("0.00");
+
+    const payS2 = await recordPayment(
+      prd.actors.collectorA,
+      { billId: s2Bill.id, amount: "20.00", idempotencyKey: makeUuid("93000001", 2) },
+      { repository: store.paymentRepository },
+    );
+    expect(payS2.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(payS2.remainingBalance.toFixed(2)).toBe("26.00");
+
+    const payS3 = await recordPayment(
+      prd.actors.collectorA,
+      { billId: s3Bill.id, amount: "50.00", idempotencyKey: makeUuid("93000001", 3) },
+      { repository: store.paymentRepository },
+    );
+    expect(payS3.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(payS3.remainingBalance.toFixed(2)).toBe("50.00");
+
+    expect(
+      new Set([payS1.receiptNumber, payS2.receiptNumber, payS3.receiptNumber]).size,
+    ).toBe(3);
+
+    // Operator dashboard/bill summary reconciles 5 bills, $293.00 billed, $147.50 collected, $145.50 outstanding, 0 FLAGGED
+    const operatorBills = await listBills({ billingMonth: CYCLE_BILLING_MONTH_STR }, prd.actors.operator);
+    expect(operatorBills).toHaveLength(5);
+    expect(addCentsStrings(operatorBills.map((b) => b.totalAmount))).toBe(prd.expected.totalBilled);
+    expect(addCentsStrings(operatorBills.map((b) => b.paidAmount))).toBe(prd.expected.totalCollected);
+    expect(addCentsStrings(operatorBills.map((b) => b.outstandingAmount))).toBe(
+      prd.expected.totalOutstanding,
+    );
+    expect(store.meterReadings.filter((r) => r.status === ReadingStatus.FLAGGED)).toHaveLength(0);
+
+    const viewByBillId = new Map(operatorBills.map((b) => [b.id, b]));
+    expect(viewByBillId.get(s1Bill.id)!.outstandingAmount).toBe("0.00");
+    expect(viewByBillId.get(s2Bill.id)!.outstandingAmount).toBe("26.00");
+    expect(viewByBillId.get(s3Bill.id)!.outstandingAmount).toBe("50.00");
+    expect(viewByBillId.get(s4Bill.id)!.outstandingAmount).toBe("37.00");
+    expect(viewByBillId.get(s5Bill.id)!.outstandingAmount).toBe("32.50");
+
+    // 5. Subscriber S2 sees only own $46.00 bill (5A, 80 kWh, $20 paid, $26 balance) and own $20 payment
+    const s2Bills = await listBills({}, prd.actors.subscriberS2);
+    expect(s2Bills).toHaveLength(1);
+    expect(s2Bills[0]).toMatchObject({
+      id: s2Bill.id,
+      amperageSnapshot: "5.00",
+      consumptionKwh: "80.000",
+      totalAmount: "46.00",
+      paidAmount: "20.00",
+      outstandingAmount: "26.00",
+      status: BillStatus.PARTIALLY_PAID,
+    });
+
+    const s2Payments = await listPayments(
+      prd.actors.subscriberS2,
+      {},
+      { repository: store.paymentRepository },
+    );
+    expect(s2Payments).toHaveLength(1);
+    expect(s2Payments[0].amount.toFixed(2)).toBe("20.00");
+
+    await expect(getBill(s3Bill.id, prd.actors.subscriberS2)).rejects.toSatisfy(
+      (err: unknown) => err instanceof ServiceError && err.code === "NOT_FOUND",
+    );
+    await expect(
+      getPaymentById(prd.actors.subscriberS2, payS3.payment.id, {
+        repository: store.paymentRepository,
+      }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof AuthError && err.code === "NOT_FOUND");
+
+    // 6. Collector attempting $0.00 (ZodError) or $30.00 (> $26 balance, OVERPAYMENT) on S2 is rejected cleanly
+    await expect(
+      recordPayment(
+        prd.actors.collectorA,
+        { billId: s2Bill.id, amount: "0.00", idempotencyKey: makeUuid("93000001", 4) },
+        { repository: store.paymentRepository },
+      ),
+    ).rejects.toBeInstanceOf(ZodError);
+
+    await expect(
+      recordPayment(
+        prd.actors.collectorA,
+        { billId: s2Bill.id, amount: "30.00", idempotencyKey: makeUuid("93000001", 5) },
+        { repository: store.paymentRepository },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof PaymentConflictError && err.reason === "OVERPAYMENT",
+    );
+
+    expect(store.payments).toHaveLength(3);
+    expect((await getBill(s2Bill.id, prd.actors.operator)).outstandingAmount).toBe("26.00");
+  });
+});
+
+/* ============================================================================
    6. Cross-role RBAC & ownership scoping across both services (T-13 to T-15)
    ============================================================================ */
 describe("SCRUM-120 (5.2): cross-role RBAC & scoping across bills and payments", () => {
@@ -615,6 +772,12 @@ describe("SCRUM-120 (5.2): cross-role RBAC & scoping across bills and payments",
     // collectorB (Route C) sees 100 bills, only payC, and is FORBIDDEN on Route A
     const collectorBBills = await listBills({}, fixture.actors.collectorB);
     expect(collectorBBills).toHaveLength(100);
+    const collectorBPayments = await listPayments(
+      fixture.actors.collectorB,
+      {},
+      { repository: store.paymentRepository },
+    );
+    expect(collectorBPayments.map((p) => p.id)).toEqual([payC.payment.id]);
     await expect(
       recordPayment(
         fixture.actors.collectorB,

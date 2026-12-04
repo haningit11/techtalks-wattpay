@@ -802,6 +802,187 @@ export function buildAlNourAcceptanceFixture(): AlNourFixture {
   };
 }
 
+export interface PrdAlNour5Fixture {
+  dataset: BillingCycleDataset;
+  actors: {
+    operator: SessionUser;
+    collectorA: SessionUser;
+    reader: SessionUser;
+    subscriberS2: SessionUser;
+  };
+  ids: {
+    routeA: string;
+    s1SubscriptionId: string;
+    s2SubscriptionId: string;
+    s3SubscriptionId: string;
+    s4SubscriptionId: string;
+    s5SubscriptionId: string;
+  };
+  expected: {
+    s1Total: string;
+    s2Total: string;
+    s3Total: string;
+    s4Total: string;
+    s5Total: string;
+    totalBilled: string;
+    totalCollected: string;
+    totalOutstanding: string;
+  };
+}
+
+/** Original PRD Section 6 Primary MVP Acceptance Test fixture (Route A — Al-Nour, S1–S5). */
+export function buildPrdAlNour5SubscriberFixture(): PrdAlNour5Fixture {
+  const operatorId = makeUuid("80000001", 1);
+  const collectorAId = makeUuid("80000001", 2);
+  const readerId = makeUuid("80000001", 3);
+  const s2UserId = makeUuid("80000001", 4);
+
+  const routeA = makeUuid("81000001", 1);
+  const buildingAlNour = makeUuid("82000001", 1);
+  const tariff5AId = makeUuid("83000001", 1);
+  const tariff10AId = makeUuid("83000001", 2);
+
+  const s1SubrId = makeUuid("84000001", 1);
+  const s2SubrId = makeUuid("84000001", 2);
+  const s3SubrId = makeUuid("84000001", 3);
+  const s4SubrId = makeUuid("84000001", 4);
+  const s5SubrId = makeUuid("84000001", 5);
+
+  const s1SubId = makeUuid("85000001", 1);
+  const s2SubId = makeUuid("85000001", 2);
+  const s3SubId = makeUuid("85000001", 3);
+  const s4SubId = makeUuid("85000001", 4);
+  const s5SubId = makeUuid("85000001", 5);
+
+  const s1Expected = computeExpectedBillAmounts("1200.000", "1350.000", "0.4500", "10.00");
+  const s2Expected = computeExpectedBillAmounts("2000.000", "2080.000", "0.4500", "10.00");
+  const s3Expected = computeExpectedBillAmounts("500.000", "700.000", "0.4500", "10.00");
+  const s4Expected = computeExpectedBillAmounts("3100.000", "3160.000", "0.4500", "10.00");
+  const s5Expected = computeExpectedBillAmounts("900.000", "950.000", "0.4500", "10.00");
+
+  const totalBilled = addCentsStrings([
+    s1Expected.totalAmount,
+    s2Expected.totalAmount,
+    s3Expected.totalAmount,
+    s4Expected.totalAmount,
+    s5Expected.totalAmount,
+  ]);
+  const totalCollected = addCentsStrings(["77.50", "20.00", "50.00"]);
+  const totalOutstanding = addCentsStrings(["0.00", "26.00", "50.00", "37.00", "32.50"]);
+
+  return {
+    dataset: {
+      billingMonth: CYCLE_BILLING_MONTH_STR,
+      users: [
+        { id: operatorId, fullName: "PRD Al-Nour Operator", role: UserRole.OPERATOR, isActive: true, subscriberIsActive: null },
+        { id: collectorAId, fullName: "PRD Collector Route A", role: UserRole.PAYMENT_COLLECTOR, isActive: true, subscriberIsActive: null },
+        { id: readerId, fullName: "PRD Reader Route A", role: UserRole.METER_READER, isActive: true, subscriberIsActive: null },
+        { id: s2UserId, fullName: "PRD Subscriber S2", role: UserRole.SUBSCRIBER, isActive: true, subscriberIsActive: true },
+      ],
+      routes: [{ id: routeA, name: "Route A", isActive: true }],
+      buildings: [{ id: buildingAlNour, name: "Al-Nour", routeId: routeA }],
+      assignments: [
+        { userId: collectorAId, routeId: routeA, isActive: true },
+        { userId: readerId, routeId: routeA, isActive: true },
+      ],
+      subscribers: [
+        { id: s1SubrId, fullName: "Subscriber S1", address: "Al-Nour Apt 1", routeId: routeA, buildingId: buildingAlNour, userId: null },
+        { id: s2SubrId, fullName: "Subscriber S2", address: "Al-Nour Apt 2", routeId: routeA, buildingId: buildingAlNour, userId: s2UserId },
+        { id: s3SubrId, fullName: "Subscriber S3", address: "Al-Nour Apt 3", routeId: routeA, buildingId: buildingAlNour, userId: null },
+        { id: s4SubrId, fullName: "Subscriber S4", address: "Al-Nour Apt 4", routeId: routeA, buildingId: buildingAlNour, userId: null },
+        { id: s5SubrId, fullName: "Subscriber S5", address: "Al-Nour Apt 5", routeId: routeA, buildingId: buildingAlNour, userId: null },
+      ],
+      subscriptions: [
+        { id: s1SubId, subscriberId: s1SubrId, amperage: new Prisma.Decimal("10.00"), startDate: SERVICE_DEFAULT_START, endDate: null, status: SubscriptionStatus.ACTIVE },
+        { id: s2SubId, subscriberId: s2SubrId, amperage: new Prisma.Decimal("5.00"), startDate: SERVICE_DEFAULT_START, endDate: null, status: SubscriptionStatus.ACTIVE },
+        { id: s3SubId, subscriberId: s3SubrId, amperage: new Prisma.Decimal("10.00"), startDate: SERVICE_DEFAULT_START, endDate: null, status: SubscriptionStatus.ACTIVE },
+        { id: s4SubId, subscriberId: s4SubrId, amperage: new Prisma.Decimal("5.00"), startDate: SERVICE_DEFAULT_START, endDate: null, status: SubscriptionStatus.ACTIVE },
+        { id: s5SubId, subscriberId: s5SubrId, amperage: new Prisma.Decimal("5.00"), startDate: SERVICE_DEFAULT_START, endDate: null, status: SubscriptionStatus.ACTIVE },
+      ],
+      tariffs: [
+        { id: tariff5AId, name: "Nov 2026 5A", billingMonth: CYCLE_BILLING_MONTH_DATE, amperage: new Prisma.Decimal("5.00"), ratePerKwh: new Prisma.Decimal("0.4500"), fixedFee: new Prisma.Decimal("10.00"), currency: "USD", isActive: true },
+        { id: tariff10AId, name: "Nov 2026 10A", billingMonth: CYCLE_BILLING_MONTH_DATE, amperage: new Prisma.Decimal("10.00"), ratePerKwh: new Prisma.Decimal("0.4500"), fixedFee: new Prisma.Decimal("10.00"), currency: "USD", isActive: true },
+      ],
+      meterReadings: [
+        {
+          id: makeUuid("86000001", 1),
+          subscriptionId: s1SubId,
+          billingMonth: CYCLE_BILLING_MONTH_DATE,
+          previousReadingValue: new Prisma.Decimal("1200.000"),
+          submittedValue: new Prisma.Decimal("1350.000"),
+          approvedValue: null,
+          consumptionKwh: new Prisma.Decimal("150.000"),
+          status: ReadingStatus.ACCEPTED,
+        },
+        {
+          id: makeUuid("86000001", 2),
+          subscriptionId: s2SubId,
+          billingMonth: CYCLE_BILLING_MONTH_DATE,
+          previousReadingValue: new Prisma.Decimal("2000.000"),
+          submittedValue: new Prisma.Decimal("2080.000"),
+          approvedValue: null,
+          consumptionKwh: new Prisma.Decimal("80.000"),
+          status: ReadingStatus.ACCEPTED,
+        },
+        {
+          id: makeUuid("86000001", 3),
+          subscriptionId: s3SubId,
+          billingMonth: CYCLE_BILLING_MONTH_DATE,
+          previousReadingValue: new Prisma.Decimal("500.000"),
+          submittedValue: new Prisma.Decimal("700.000"),
+          approvedValue: null,
+          consumptionKwh: new Prisma.Decimal("200.000"),
+          status: ReadingStatus.ACCEPTED,
+        },
+        {
+          id: makeUuid("86000001", 4),
+          subscriptionId: s4SubId,
+          billingMonth: CYCLE_BILLING_MONTH_DATE,
+          previousReadingValue: new Prisma.Decimal("3100.000"),
+          submittedValue: new Prisma.Decimal("3160.000"),
+          approvedValue: null,
+          consumptionKwh: new Prisma.Decimal("60.000"),
+          status: ReadingStatus.ACCEPTED,
+        },
+        {
+          id: makeUuid("86000001", 5),
+          subscriptionId: s5SubId,
+          billingMonth: CYCLE_BILLING_MONTH_DATE,
+          previousReadingValue: new Prisma.Decimal("900.000"),
+          submittedValue: new Prisma.Decimal("850.000"),
+          approvedValue: null,
+          consumptionKwh: null,
+          status: ReadingStatus.FLAGGED,
+        },
+      ],
+    },
+    actors: {
+      operator: { id: operatorId, role: "OPERATOR", fullName: "PRD Al-Nour Operator" },
+      collectorA: { id: collectorAId, role: "PAYMENT_COLLECTOR", fullName: "PRD Collector Route A" },
+      reader: { id: readerId, role: "METER_READER", fullName: "PRD Reader Route A" },
+      subscriberS2: { id: s2UserId, role: "SUBSCRIBER", fullName: "PRD Subscriber S2" },
+    },
+    ids: {
+      routeA,
+      s1SubscriptionId: s1SubId,
+      s2SubscriptionId: s2SubId,
+      s3SubscriptionId: s3SubId,
+      s4SubscriptionId: s4SubId,
+      s5SubscriptionId: s5SubId,
+    },
+    expected: {
+      s1Total: s1Expected.totalAmount, // 77.50
+      s2Total: s2Expected.totalAmount, // 46.00
+      s3Total: s3Expected.totalAmount, // 100.00
+      s4Total: s4Expected.totalAmount, // 37.00
+      s5Total: s5Expected.totalAmount, // 32.50
+      totalBilled, // 293.00
+      totalCollected, // 147.50
+      totalOutstanding, // 145.50
+    },
+  };
+}
+
 export interface StoreHooks {
   onBeforeBillCreate?: (callIndex: number) => void;
   onBeforeAuditCreate?: (callIndex: number, action: string) => void;
