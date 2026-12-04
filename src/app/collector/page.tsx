@@ -242,12 +242,16 @@ export default function CollectorPage() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
 
-  const [selectedRouteId, setSelectedRouteId] = useState("");
-  const [selectedSubscriberId, setSelectedSubscriberId] = useState("");
-  const [selectedBillId, setSelectedBillId] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+const [loadError, setLoadError] = useState("");
+
+const [isPaymentsLoading, setIsPaymentsLoading] = useState(true);
+const [paymentsLoadError, setPaymentsLoadError] = useState("");
+
+const [requestedSelectedRouteId, setSelectedRouteId] = useState("");
+const [requestedSelectedSubscriberId, setSelectedSubscriberId] = useState("");
+const [requestedSelectedBillId, setSelectedBillId] = useState("");
 
   const [visitStatuses, setVisitStatuses] = useState<
     Record<string, VisitStatus>
@@ -275,111 +279,130 @@ export default function CollectorPage() {
   const [receiptPayment, setReceiptPayment] =
     useState<CollectorReceiptPayment | null>(null);
 
-  /* =========================================================
-     LOAD COLLECTOR DATA
-  ========================================================= */
+/* =========================================================
+   LOAD COLLECTOR DATA
+========================================================= */
 
-  useEffect(() => {
-    const controller = new AbortController();
+useEffect(() => {
+  const controller = new AbortController();
 
-    async function loadCollectorData() {
-      setIsLoading(true);
-      setLoadError("");
+  async function loadBills() {
+    setIsLoading(true);
+    setLoadError("");
 
-      try {
-        const [billsResponse, paymentsResponse] = await Promise.all([
-          fetch("/api/bills", {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-            },
-            cache: "no-store",
-            signal: controller.signal,
-          }),
+    try {
+      const response = await fetch("/api/bills", {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      });
 
-          fetch("/api/payments", {
-            method: "GET",
-            headers: {
-              Accept: "application/json",
-            },
-            cache: "no-store",
-            signal: controller.signal,
-          }),
-        ]);
+      const result = (await response.json()) as BillsListResponse;
 
-        const [billsResult, paymentsResult] = await Promise.all([
-          billsResponse.json() as Promise<BillsListResponse>,
-          paymentsResponse.json() as Promise<PaymentsListResponse>,
-        ]);
-
-        if (!billsResponse.ok || !billsResult.success) {
-          throw new Error(
-            billsResult.success
-              ? "Unable to load bills."
-              : billsResult.error.message
-          );
-        }
-
-        if (!paymentsResponse.ok || !paymentsResult.success) {
-          throw new Error(
-            paymentsResult.success
-              ? "Unable to load payment history."
-              : paymentsResult.error.message
-          );
-        }
-
-        const apiBills = billsResult.data;
-
-        const apiPayments: Payment[] = paymentsResult.data.map(
-          (payment: PaymentWithContext) => ({
-            id: payment.id,
-            subscriberId: payment.bill.subscription.subscriber.id,
-            billId: payment.billId,
-            amount: toNumber(payment.amount),
-            date: payment.paymentDate.slice(0, 10),
-            currency: payment.currency,
-            receiptNumber: payment.receiptNumber,
-            notes: payment.notes,
-            bill: {
-              billingMonth: payment.bill.billingMonth,
-              totalAmount: toNumber(payment.bill.totalAmount),
-              currency: payment.bill.currency,
-              subscription: {
-                subscriber: {
-                  fullName:
-                    payment.bill.subscription.subscriber.fullName,
-                },
-              },
-            },
-          })
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.success
+            ? "Unable to load bills."
+            : result.error.message
         );
+      }
 
-        if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return;
 
-        setBills(apiBills);
-        setPayments(apiPayments);
-      } catch (error) {
-        if (controller.signal.aborted) return;
+      setBills(result.data);
+    } catch (error) {
+      if (controller.signal.aborted) return;
 
-        setLoadError(
-          error instanceof Error
-            ? error.message
-            : "Unable to load collector data. Please try again."
-        );
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load bills. Please try again."
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
       }
     }
+  }
 
-    loadCollectorData();
+  async function loadPayments() {
+    setIsPaymentsLoading(true);
+    setPaymentsLoadError("");
 
-    return () => {
-      controller.abort();
-    };
-  }, []);
+    try {
+      const response = await fetch("/api/payments", {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      });
 
+      const result =
+        (await response.json()) as PaymentsListResponse;
+
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.success
+            ? "Unable to load payment history."
+            : result.error.message
+        );
+      }
+
+      if (controller.signal.aborted) return;
+
+      const apiPayments: Payment[] = result.data.map(
+        (payment: PaymentWithContext) => ({
+          id: payment.id,
+          subscriberId: payment.bill.subscription.subscriber.id,
+          billId: payment.billId,
+          amount: toNumber(payment.amount),
+          date: payment.paymentDate.slice(0, 10),
+          currency: payment.currency,
+          receiptNumber: payment.receiptNumber,
+          notes: payment.notes,
+          bill: {
+            billingMonth: payment.bill.billingMonth,
+            totalAmount: toNumber(payment.bill.totalAmount),
+            currency: payment.bill.currency,
+            subscription: {
+              subscriber: {
+                fullName:
+                  payment.bill.subscription.subscriber.fullName,
+              },
+            },
+          },
+        })
+      );
+
+      setPayments(apiPayments);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+
+      setPayments([]);
+      setPaymentsLoadError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load payment history. Please try again."
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsPaymentsLoading(false);
+      }
+    }
+  }
+
+  loadBills();
+  loadPayments();
+
+  return () => {
+    controller.abort();
+  };
+}, []);
   /* =========================================================
      DERIVE ROUTES AND SUBSCRIBERS FROM API BILLS
 
@@ -436,71 +459,39 @@ export default function CollectorPage() {
      INITIAL SELECTION
   ========================================================= */
 
-  useEffect(() => {
-    if (isLoading || loadError) return;
+  /* =========================================================
+     INITIAL SELECTION
+  ========================================================= */
 
-    if (routes.length === 0) {
-      setSelectedRouteId("");
-      setSelectedSubscriberId("");
-      setSelectedBillId("");
-      return;
-    }
+  const selectedRouteId = routes.some(
+    (route) => route.id === requestedSelectedRouteId
+  )
+    ? requestedSelectedRouteId
+    : routes[0]?.id ?? "";
 
-    const currentRouteExists = routes.some(
-      (route) => route.id === selectedRouteId
-    );
+  const routeSubscribers = subscribers.filter(
+    (subscriber) => subscriber.routeId === selectedRouteId
+  );
 
-    const nextRouteId = currentRouteExists
-      ? selectedRouteId
-      : routes[0].id;
+  const selectedSubscriberId = routeSubscribers.some(
+    (subscriber) => subscriber.id === requestedSelectedSubscriberId
+  )
+    ? requestedSelectedSubscriberId
+    : routeSubscribers[0]?.id ?? "";
 
-    if (nextRouteId !== selectedRouteId) {
-      setSelectedRouteId(nextRouteId);
-    }
+  const subscriberBillsForSelection = bills.filter(
+    (bill) => bill.subscriber.id === selectedSubscriberId
+  );
 
-    const routeSubscribers = subscribers.filter(
-      (subscriber) => subscriber.routeId === nextRouteId
-    );
-
-    const currentSubscriberExists = routeSubscribers.some(
-      (subscriber) => subscriber.id === selectedSubscriberId
-    );
-
-    const nextSubscriberId = currentSubscriberExists
-      ? selectedSubscriberId
-      : routeSubscribers[0]?.id ?? "";
-
-    if (nextSubscriberId !== selectedSubscriberId) {
-      setSelectedSubscriberId(nextSubscriberId);
-    }
-
-    const subscriberBills = bills.filter(
-      (bill) => bill.subscriber.id === nextSubscriberId
-    );
-
-    const currentBillExists = subscriberBills.some(
-      (bill) => bill.id === selectedBillId
-    );
-
-    if (!currentBillExists) {
-      const nextBill =
-        subscriberBills.find(
+  const selectedBillId = subscriberBillsForSelection.some(
+    (bill) => bill.id === requestedSelectedBillId
+  )
+    ? requestedSelectedBillId
+    : (
+        subscriberBillsForSelection.find(
           (bill) => getBillBalance(bill) > 0
-        ) ?? subscriberBills[0];
-
-      setSelectedBillId(nextBill?.id ?? "");
-    }
-  }, [
-    isLoading,
-    loadError,
-    routes,
-    subscribers,
-    bills,
-    selectedRouteId,
-    selectedSubscriberId,
-    selectedBillId,
-  ]);
-
+        ) ?? subscriberBillsForSelection[0]
+      )?.id ?? "";
   /* =========================================================
      SELECTED DATA
   ========================================================= */
@@ -555,9 +546,7 @@ export default function CollectorPage() {
         notes: payment.notes,
         remainingBalance: payment.remainingBalance,
       }));
-const routeSubscribers = subscribers.filter(
-  (subscriber) => subscriber.routeId === selectedRouteId
-);
+
 
   /* =========================================================
      ROUTE STATISTICS
@@ -650,7 +639,7 @@ const routeSubscribers = subscribers.filter(
 
       return matchesSearch && matchesFilter;
     });
-  }, [selectedRouteId, search, filter, bills, visitStatuses]);
+  }, [subscribers, selectedRouteId, search, filter, bills, visitStatuses]);
 
   /* =========================================================
      SELECTED SUBSCRIBER TOTALS
@@ -1052,7 +1041,9 @@ const routeSubscribers = subscribers.filter(
                     Total Collected
                   </p>
                   <p className="mt-2 text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
-                    {formatMoney(totalCollected)}
+                    {isPaymentsLoading || paymentsLoadError
+  ? "—"
+  : formatMoney(totalCollected)}
                   </p>
                   <p className="mt-2 text-xs text-[var(--color-text-muted)]">
                     Recorded payments
@@ -1074,7 +1065,9 @@ const routeSubscribers = subscribers.filter(
                     Collected Today
                   </p>
                   <p className="mt-2 text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
-                    {formatMoney(collectedToday)}
+                    {isPaymentsLoading || paymentsLoadError
+  ? "—"
+  : formatMoney(collectedToday)}
                   </p>
                   <p className="mt-2 text-xs text-[var(--color-text-muted)]">
                     Payments recorded today
@@ -1627,45 +1620,63 @@ const routeSubscribers = subscribers.filter(
                 </Card>
 
                 {/* RECORD PAYMENT */}
+
                 <PaymentForm
-                  selectedBill={
-                    selectedBill
-                      ? {
-                          id: selectedBill.id,
-                          billingMonth: formatBillingMonth(
-                            selectedBill.billingMonth
-                          ),
-                          totalAmount: selectedBill.totalAmount,
-                          paidAmount: selectedBill.paidAmount,
-                          currency: selectedBill.currency,
-                        }
-                      : null
-                  }
-                  selectedBillBalance={selectedBillBalance}
-                  paymentAmount={paymentAmount}
-                  notes={notes}
-                  isSubmitting={isSubmitting}
-                  paymentIsValid={paymentIsValid}
-                  message={message}
-                  messageType={messageType}
-                  onAmountChange={(value) => {
-                    setPaymentAmount(value);
-                    setMessage("");
-                    setMessageType("");
-                    setReceiptPayment(null);
-                  }}
-                  onNotesChange={setNotes}
-                  onSubmit={handleRecordPayment}
-                  formatMoney={formatMoney}
-                />
+  selectedBill={
+    selectedBill
+      ? {
+          id: selectedBill.id,
+          billingMonth: selectedBill.billingMonth,
+          totalAmount: selectedBill.totalAmount,
+          paidAmount: selectedBill.paidAmount,
+          currency: selectedBill.currency,
+        }
+      : null
+  }
+  selectedBillBalance={selectedBillBalance}
+  paymentAmount={paymentAmount}
+  notes={notes}
+  isSubmitting={isSubmitting}
+  paymentIsValid={paymentIsValid}
+  message={message}
+  messageType={messageType}
+  receiptNumber={receiptPayment?.receiptNumber}
+  onAmountChange={(value) => {
+    setPaymentAmount(value);
+    setMessage("");
+    setMessageType("");
+    setReceiptPayment(null);
+  }}
+  onNotesChange={setNotes}
+  onSubmit={handleRecordPayment}
+  formatMoney={formatMoney}
+/>
 
                 {/* PAYMENT HISTORY */}
-                <PaymentHistory
-                  payments={subscriberPayments}
-                  formatMoney={formatMoney}
-                  formatDate={formatDate}
-                  onViewReceipt={handleViewReceipt}
-                />
+               {/* PAYMENT HISTORY */}
+{isPaymentsLoading ? (
+  <div
+    role="status"
+    aria-live="polite"
+    className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-text-secondary)]"
+  >
+    Loading payment history...
+  </div>
+) : paymentsLoadError ? (
+  <div
+    role="alert"
+    className="rounded-xl border border-[var(--color-danger)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]"
+  >
+    Unable to load payment history: {paymentsLoadError}
+  </div>
+) : (
+  <PaymentHistory
+    payments={subscriberPayments}
+    formatMoney={formatMoney}
+    formatDate={formatDate}
+    onViewReceipt={handleViewReceipt}
+  />
+)}
               </>
             ) : (
               <Card>

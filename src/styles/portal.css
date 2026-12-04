@@ -1,30 +1,67 @@
 
 /* =========================================================
    WATTPAY — SUBSCRIBER PORTAL
+   Fully responsive: mobile, tablet and desktop
    Theme: Navy + Blue + Teal
    Uses global design tokens from globals.css
 ========================================================= */
+
 
 /* =========================================================
    1. PAGE FOUNDATION
 ========================================================= */
 
 .portal-page {
+  width: 100%;
+  min-width: 0;
   min-height: 100vh;
-  padding: 2rem 1.5rem 3rem;
+  padding: clamp(1rem, 3vw, 2.5rem) clamp(0.75rem, 3vw, 1.5rem)
+    clamp(2rem, 4vw, 3rem);
+  overflow-x: clip;
   background: var(--color-background);
   color: var(--color-text);
   font-family: var(--font-sans);
+  font-size: var(--text-base);
+}
+
+.portal-page *,
+.portal-page *::before,
+.portal-page *::after {
+  box-sizing: border-box;
 }
 
 .portal-container {
-  width: 100%;
-  max-width: 1920px;
-  margin: 0 auto;
   display: flex;
+  width: 100%;
+  max-width: var(--content-max-width, 1440px);
+  min-width: 0;
+  margin-inline: auto;
   flex-direction: column;
-  gap: 2rem;
+  gap: clamp(1.25rem, 3vw, 2rem);
 }
+
+.portal-page h1,
+.portal-page h2,
+.portal-page h3,
+.portal-page p,
+.portal-page strong,
+.portal-page span {
+  overflow-wrap: break-word;
+}
+
+.portal-page h1,
+.portal-page h2,
+.portal-page h3 {
+  line-height: 1.25;
+}
+
+.portal-page button,
+.portal-page input,
+.portal-page select,
+.portal-page textarea {
+  font-family: inherit;
+}
+
 
 /* =========================================================
    2. WELCOME HEADER
@@ -33,12 +70,13 @@
 .portal-welcome {
   position: relative;
   display: flex;
+  min-width: 0;
+  min-height: clamp(150px, 18vw, 190px);
   align-items: center;
   justify-content: space-between;
-  gap: 2rem;
+  gap: clamp(1rem, 3vw, 2rem);
   overflow: hidden;
-  padding: 1.75rem 2.5rem;
-min-height: 190px;
+  padding: clamp(1.25rem, 4vw, 2rem) clamp(1.25rem, 5vw, 2.5rem);
   border: 1px solid rgb(255 255 255 / 8%);
   border-radius: var(--radius-2xl);
   background: linear-gradient(
@@ -53,9 +91,9 @@ min-height: 190px;
 .portal-welcome::after {
   position: absolute;
   top: -90px;
-  right: 120px;
-  width: 260px;
-  height: 260px;
+  right: clamp(20px, 8vw, 120px);
+  width: clamp(140px, 20vw, 260px);
+  aspect-ratio: 1;
   border: 1px solid rgb(255 255 255 / 8%);
   border-radius: 50%;
   content: "";
@@ -65,32 +103,35 @@ min-height: 190px;
 .portal-welcome-content {
   position: relative;
   z-index: 1;
+  width: 100%;
   max-width: 650px;
+  min-width: 0;
 }
 
 .portal-eyebrow {
   display: inline-block;
-  margin-bottom: 0.85rem;
+  margin-bottom: clamp(0.5rem, 1.5vw, 0.85rem);
   color: #99f6e4;
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: clamp(0.65rem, 1vw, var(--text-xs));
+  font-weight: var(--font-bold);
   letter-spacing: 0.12em;
+  line-height: 1.4;
 }
 
 .portal-welcome h1 {
   margin: 0;
   color: var(--color-text-inverse);
-  font-size: clamp(2rem, 4vw, 2.65rem);
-  font-weight: 750;
+  font-size: clamp(1.75rem, 4vw, 2.65rem);
+  font-weight: var(--font-bold);
   letter-spacing: -0.045em;
-  line-height: 1.15;
+  line-height: 1.12;
 }
 
 .portal-welcome p {
   max-width: 560px;
-  margin: 0.85rem 0 0;
+  margin: clamp(0.5rem, 1.5vw, 0.85rem) 0 0;
   color: #dbeafe;
-  font-size: 0.95rem;
+  font-size: clamp(0.8rem, 1.3vw, 0.95rem);
   line-height: 1.7;
 }
 
@@ -98,16 +139,22 @@ min-height: 190px;
   position: relative;
   z-index: 1;
   display: flex;
+  width: clamp(48px, 6vw, 76px);
+  height: clamp(48px, 6vw, 76px);
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 76px;
-  height: 76px;
   border: 1px solid rgb(255 255 255 / 18%);
   border-radius: var(--radius-xl);
   background: rgb(13 148 136 / 20%);
   color: #99f6e4;
 }
+
+.portal-welcome-icon svg {
+  width: clamp(22px, 3vw, 34px);
+  height: clamp(22px, 3vw, 34px);
+}
+
 
 /* =========================================================
    3. PORTAL SECTIONS
@@ -115,39 +162,51 @@ min-height: 190px;
 
 .portal-section {
   display: flex;
+  width: 100%;
+  min-width: 0;
   flex-direction: column;
-  gap: 1.15rem;
+  gap: clamp(0.75rem, 2vw, 1.15rem);
 }
 
 .portal-section-heading {
   display: flex;
+  min-width: 0;
   align-items: center;
-  gap: 0.9rem;
+  gap: clamp(0.65rem, 2vw, 0.9rem);
+}
+
+.portal-section-heading > div:last-child {
+  min-width: 0;
 }
 
 .portal-section-heading h2 {
   margin: 0;
   color: var(--color-primary);
-  font-size: 1.2rem;
-  font-weight: 700;
+  font-size: clamp(1rem, 1.8vw, 1.25rem);
+  font-weight: var(--font-bold);
   letter-spacing: -0.02em;
 }
 
 .portal-section-heading p {
   margin: 0.25rem 0 0;
   color: var(--color-text-secondary);
-  font-size: 0.875rem;
+  font-size: clamp(0.75rem, 1.2vw, var(--text-sm));
   line-height: 1.5;
 }
 
 .portal-section-icon {
   display: flex;
+  width: clamp(38px, 5vw, 46px);
+  height: clamp(38px, 5vw, 46px);
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 46px;
   border-radius: var(--radius-lg);
+}
+
+.portal-section-icon svg {
+  width: clamp(18px, 2.5vw, 21px);
+  height: clamp(18px, 2.5vw, 21px);
 }
 
 .portal-section-icon-blue {
@@ -160,13 +219,16 @@ min-height: 190px;
   color: var(--color-teal);
 }
 
+
 /* =========================================================
-   4. CONTENT CARDS
+   4. OUTER CONTENT CARDS
 ========================================================= */
 
 .portal-content-card {
+  width: 100%;
+  min-width: 0;
   min-height: 110px;
-  padding: 1.5rem;
+  padding: clamp(0.85rem, 2.5vw, 1.5rem);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
   background: var(--color-surface);
@@ -181,58 +243,306 @@ min-height: 190px;
   box-shadow: var(--shadow-md);
 }
 
+.portal-content-card > section {
+  width: 100%;
+  min-width: 0;
+}
+
 .portal-content-card > p {
   margin: 0;
   color: var(--color-text-secondary);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   line-height: 1.7;
 }
 
+
 /* =========================================================
-   5. LOADING STATE
+   5. BILL HISTORY CARDS
 ========================================================= */
+
+.portal-content-card article {
+  width: 100%;
+  min-width: 0;
+  border-color: var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+/* Bill card header */
+
+.portal-content-card article > div:first-child {
+  min-width: 0;
+}
+
+.portal-content-card article h3 {
+  min-width: 0;
+  color: var(--color-text);
+  font-size: clamp(0.9rem, 1.5vw, var(--text-base));
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+}
+
+.portal-content-card article p {
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.portal-content-card article .text-sm {
+  font-size: clamp(0.75rem, 1.2vw, var(--text-sm));
+}
+
+.portal-content-card article .text-xs {
+  font-size: clamp(0.68rem, 1vw, var(--text-xs));
+}
+
+/* Billing detail grid */
+
+.portal-content-card article .grid {
+  min-width: 0;
+}
+
+.portal-content-card article .grid > div {
+  min-width: 0;
+  padding: clamp(0.65rem, 1.5vw, 0.85rem);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-secondary);
+}
+
+.portal-content-card article .grid > div p:first-child {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: clamp(0.68rem, 1vw, var(--text-xs));
+  line-height: 1.45;
+}
+
+.portal-content-card article .grid > div p:last-child {
+  margin-top: 0.35rem;
+  color: var(--color-text);
+  font-size: clamp(0.78rem, 1.2vw, var(--text-sm));
+  font-weight: var(--font-semibold);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Bill totals */
+
+.portal-content-card article > div.border-t {
+  min-width: 0;
+}
+
+.portal-content-card article > div.border-t > div {
+  min-width: 0;
+  align-items: baseline;
+  line-height: 1.5;
+}
+
+.portal-content-card article > div.border-t > div > span,
+.portal-content-card article > div.border-t > div > strong {
+  min-width: 0;
+  font-size: clamp(0.75rem, 1.2vw, var(--text-sm));
+}
+
+.portal-content-card article > div.border-t > div > strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.portal-content-card article > div.border-t > div:last-child strong {
+  color: var(--color-primary);
+}
+
+
+/* =========================================================
+   6. STATUS BADGES
+   Targets the existing StatusBadge output
+========================================================= */
+
+.portal-content-card article [role="status"],
+.portal-content-card article [class*="badge"],
+.portal-content-card article [class*="Badge"],
+.portal-content-card article [class*="status"] {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-full);
+  font-size: clamp(0.65rem, 1vw, var(--text-xs));
+  font-weight: var(--font-semibold);
+  line-height: 1.3;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+
+/* =========================================================
+   7. PAYMENT HISTORY CARDS
+========================================================= */
+
+.portal-content-card article > div.flex.min-w-0 {
+  min-width: 0;
+}
+
+.portal-content-card article > div.flex.min-w-0 > div:last-child {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.portal-content-card article > div.flex.min-w-0 h3 {
+  font-size: clamp(0.8rem, 1.3vw, var(--text-sm));
+  line-height: 1.5;
+}
+
+.portal-content-card article > div.flex.min-w-0 p {
+  font-size: clamp(0.68rem, 1vw, var(--text-xs));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.portal-content-card article > strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--color-primary);
+  font-size: clamp(0.9rem, 1.5vw, var(--text-base));
+  font-weight: var(--font-bold);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+
+/* =========================================================
+   8. LOADING SKELETONS
+========================================================= */
+
+.portal-content-card .animate-pulse {
+  min-width: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-secondary);
+}
 
 .portal-loading {
   display: flex;
+  width: 100%;
   min-height: 50vh;
   align-items: center;
   justify-content: center;
-  padding: 2rem;
+  padding: clamp(1rem, 4vw, 2rem);
   color: var(--color-text-secondary);
-  font-size: 0.9rem;
+  font-size: clamp(0.8rem, 1.3vw, var(--text-sm));
+  text-align: center;
 }
 
+
 /* =========================================================
-   6. RESPONSIVE DESIGN
+   9. ERROR STATES
+========================================================= */
+
+.portal-content-card [role="alert"] {
+  width: 100%;
+  min-width: 0;
+  padding: clamp(0.85rem, 2.5vw, 1.25rem);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+}
+
+.portal-content-card [role="alert"] > div {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-size: clamp(0.8rem, 1.3vw, var(--text-sm));
+  line-height: 1.5;
+}
+
+.portal-content-card [role="alert"] svg {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.portal-content-card [role="alert"] p {
+  font-size: clamp(0.75rem, 1.2vw, var(--text-sm));
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+
+/* =========================================================
+   10. EMPTY STATES
+========================================================= */
+
+.portal-content-card > div:has(> svg),
+.portal-content-card > div:has(> div > svg) {
+  min-width: 0;
+}
+
+.portal-content-card svg {
+  flex-shrink: 0;
+}
+
+
+/* =========================================================
+   11. INPUTS AND CONTROLS
+   The current portal is read-only and has no input fields.
+   These rules are safeguards for future controls.
+========================================================= */
+
+.portal-page input,
+.portal-page select,
+.portal-page textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 16px;
+}
+
+.portal-page input:focus-visible,
+.portal-page select:focus-visible,
+.portal-page textarea:focus-visible {
+  border-color: var(--color-blue);
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
+}
+
+
+/* =========================================================
+   12. TABLET — 768px to 1024px
+========================================================= */
+
+@media (max-width: 1024px) {
+  .portal-container {
+    gap: 1.6rem;
+  }
+
+  .portal-welcome {
+    min-height: 165px;
+  }
+
+  .portal-content-card article .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+
+/* =========================================================
+   13. MOBILE — 768px and below
 ========================================================= */
 
 @media (max-width: 768px) {
   .portal-page {
-    padding: 1.5rem 1rem 2.5rem;
-  }
-
-  .portal-container {
-    gap: 1.75rem;
-  }
-
-  .portal-welcome {
-    padding: 1.75rem;
-  }
-
-  .portal-welcome-icon {
-    width: 64px;
-    height: 64px;
-  }
-
-  .portal-welcome-icon svg {
-    width: 28px;
-    height: 28px;
-  }
-}
-
-@media (max-width: 480px) {
-  .portal-page {
-    padding: 1rem 0.875rem 2rem;
+    padding: 1.25rem 1rem 2rem;
   }
 
   .portal-container {
@@ -240,44 +550,295 @@ min-height: 190px;
   }
 
   .portal-welcome {
-    align-items: flex-start;
-    padding: 1.5rem;
+    min-height: 145px;
+    padding: 1.4rem;
     border-radius: var(--radius-xl);
   }
 
+  .portal-welcome p {
+    max-width: 460px;
+    line-height: 1.6;
+  }
+
+  .portal-section {
+    gap: 0.85rem;
+  }
+
+  .portal-content-card {
+    padding: 1rem;
+  }
+
+  .portal-content-card article {
+    padding: 1rem;
+  }
+
+  .portal-content-card article .grid {
+    gap: 0.65rem;
+  }
+
+  .portal-content-card article .grid > div {
+    padding: 0.7rem;
+  }
+
+  .portal-content-card article > div.border-t {
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+  }
+}
+
+
+/* =========================================================
+   14. SMALL MOBILE — 480px and below
+========================================================= */
+
+@media (max-width: 480px) {
+  .portal-page {
+    padding: 0.85rem 0.75rem 1.5rem;
+  }
+
+  .portal-container {
+    gap: 1.25rem;
+  }
+
+  .portal-welcome {
+    min-height: auto;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 1.15rem;
+    border-radius: var(--radius-lg);
+  }
+
+  .portal-welcome-content {
+    flex: 1 1 auto;
+  }
+
   .portal-welcome h1 {
-    font-size: 1.9rem;
+    font-size: clamp(1.55rem, 7vw, 1.9rem);
+    line-height: 1.15;
   }
 
   .portal-welcome p {
-    font-size: 0.875rem;
+    margin-top: 0.55rem;
+    font-size: 0.8rem;
+    line-height: 1.55;
+  }
+
+  .portal-eyebrow {
+    margin-bottom: 0.5rem;
+    font-size: 0.62rem;
   }
 
   .portal-welcome-icon {
-    width: 48px;
-    height: 48px;
+    width: 42px;
+    height: 42px;
     border-radius: var(--radius-md);
   }
 
   .portal-welcome-icon svg {
-    width: 23px;
-    height: 23px;
+    width: 21px;
+    height: 21px;
+  }
+
+  .portal-welcome::after {
+    top: -55px;
+    right: -45px;
+    width: 145px;
   }
 
   .portal-section-heading {
     align-items: flex-start;
+    gap: 0.65rem;
   }
 
   .portal-section-heading h2 {
-    font-size: 1.1rem;
+    font-size: 1rem;
+  }
+
+  .portal-section-heading p {
+    font-size: 0.75rem;
   }
 
   .portal-section-icon {
-    width: 42px;
-    height: 42px;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-md);
+  }
+
+  .portal-section-icon svg {
+    width: 18px;
+    height: 18px;
   }
 
   .portal-content-card {
-    padding: 1.1rem;
+    padding: 0.65rem;
+    border-radius: var(--radius-lg);
+  }
+
+  .portal-content-card article {
+    padding: 0.85rem;
+    border-radius: var(--radius-lg);
+  }
+
+  .portal-content-card article h3 {
+    font-size: 0.88rem;
+  }
+
+  .portal-content-card article .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .portal-content-card article .grid > div {
+    padding: 0.6rem;
+  }
+
+  .portal-content-card article .grid > div p:first-child {
+    font-size: 0.65rem;
+  }
+
+  .portal-content-card article .grid > div p:last-child {
+    font-size: 0.75rem;
+  }
+
+  .portal-content-card article > div.border-t > div {
+    gap: 0.5rem;
+    font-size: 0.75rem;
+  }
+
+  .portal-content-card article > div.border-t > div > span,
+  .portal-content-card article > div.border-t > div > strong {
+    font-size: 0.75rem;
+  }
+
+  .portal-content-card article > div.flex.min-w-0 {
+    gap: 0.6rem;
+  }
+
+  .portal-content-card article > div.flex.min-w-0 > div:first-child {
+    width: 34px;
+    height: 34px;
+  }
+
+  .portal-content-card article > div.flex.min-w-0 > div:first-child svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .portal-content-card article > strong {
+    font-size: 0.85rem;
+  }
+}
+
+
+/* =========================================================
+   15. EXTRA SMALL MOBILE — 360px and below
+========================================================= */
+
+@media (max-width: 360px) {
+  .portal-page {
+    padding-inline: 0.6rem;
+  }
+
+  .portal-welcome {
+    padding: 0.95rem;
+  }
+
+  .portal-welcome h1 {
+    font-size: 1.5rem;
+  }
+
+  .portal-welcome p {
+    font-size: 0.75rem;
+  }
+
+  .portal-welcome-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .portal-content-card {
+    padding: 0.5rem;
+  }
+
+  .portal-content-card article {
+    padding: 0.7rem;
+  }
+
+  .portal-content-card article .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .portal-content-card article > div:first-child {
+    gap: 0.6rem;
+  }
+
+  .portal-content-card article > div.border-t > div {
+    align-items: flex-start;
+  }
+
+  .portal-content-card article > div.border-t > div > strong {
+    max-width: 58%;
+  }
+}
+
+
+/* =========================================================
+   16. ACCESSIBILITY
+========================================================= */
+
+.portal-page :focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 3px;
+}
+
+@media (hover: none) {
+  .portal-content-card:hover {
+    border-color: var(--color-border);
+    box-shadow: var(--shadow-sm);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-page *,
+  .portal-page *::before,
+  .portal-page *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* =========================================================
+   17. PRINT
+========================================================= */
+
+@media print {
+  .portal-page {
+    min-height: auto;
+    padding: 0;
+    overflow: visible;
+    background: white;
+    color: black;
+  }
+
+  .portal-container {
+    max-width: none;
+    gap: 1rem;
+  }
+
+  .portal-welcome {
+    min-height: auto;
+    padding: 1rem;
+    background: var(--color-primary);
+    box-shadow: none;
+    print-color-adjust: exact;
+  }
+
+  .portal-content-card,
+  .portal-content-card article {
+    break-inside: avoid;
+    box-shadow: none;
   }
 }

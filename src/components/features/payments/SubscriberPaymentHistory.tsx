@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -25,7 +24,7 @@ type PaymentsResponse = {
 
 // Preserve the amount supplied by the API.
 function formatMoney(amount: string | number, currency: string) {
-  return `${currency} ${amount}`;
+  return `${currency} ${amount ?? "0.00"}`;
 }
 
 function formatPaymentDate(value: string) {
@@ -56,6 +55,11 @@ export default function SubscriberPaymentHistory() {
         setError(null);
 
         const response = await fetch("/api/payments", {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
+          cache: "no-store",
           signal: controller.signal,
         });
 
@@ -100,7 +104,10 @@ export default function SubscriberPaymentHistory() {
 
   if (isLoading) {
     return (
-      <section aria-label="Payment history" aria-busy="true">
+      <section
+        aria-label="Payment history"
+        aria-busy="true"
+      >
         <div className="space-y-3">
           {[1, 2].map((item) => (
             <div
@@ -109,6 +116,7 @@ export default function SubscriberPaymentHistory() {
             />
           ))}
         </div>
+
         <p className="sr-only">Loading payment history...</p>
       </section>
     );
@@ -121,9 +129,10 @@ export default function SubscriberPaymentHistory() {
         className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800"
       >
         <div className="flex items-center gap-2 font-semibold">
-          <AlertCircle size={18} />
+          <AlertCircle size={18} aria-hidden="true" />
           Unable to load payment history
         </div>
+
         <p className="mt-2 text-sm">{error}</p>
       </div>
     );
@@ -140,14 +149,20 @@ export default function SubscriberPaymentHistory() {
   }
 
   return (
-    <section aria-label="Payment history" className="space-y-3">
+    <section
+      aria-label="Payment history"
+      className="space-y-3"
+    >
       {payments.map((payment) => (
         <article
           key={payment.id}
           className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5"
         >
           <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-secondary)] text-[var(--color-text-secondary)]">
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-secondary)] text-[var(--color-text-secondary)]"
+              aria-hidden="true"
+            >
               <ReceiptText size={18} />
             </div>
 
@@ -155,8 +170,9 @@ export default function SubscriberPaymentHistory() {
               <h3 className="text-sm font-semibold text-[var(--color-text)]">
                 {formatPaymentDate(payment.paymentDate)}
               </h3>
+
               <p className="mt-1 break-all text-xs text-[var(--color-text-secondary)]">
-                Receipt: {payment.receiptNumber}
+                Receipt: {payment.receiptNumber || "Not available"}
               </p>
             </div>
           </div>

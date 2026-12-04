@@ -1,4 +1,3 @@
-
 "use client";
 
 import { ArrowDownLeft, Clock3 } from "lucide-react";
@@ -41,6 +40,7 @@ export default function PaymentHistory({
           <Clock3
             size={20}
             className="text-[var(--color-primary)]"
+            aria-hidden="true"
           />
 
           <h3 className="font-semibold text-[var(--color-text)]">
@@ -61,7 +61,10 @@ export default function PaymentHistory({
                 key={payment.id}
                 className="collector-payment-history-row"
               >
-                <span className="collector-payment-history-icon">
+                <span
+                  className="collector-payment-history-icon"
+                  aria-hidden="true"
+                >
                   <ArrowDownLeft size={18} />
                 </span>
 
@@ -71,7 +74,7 @@ export default function PaymentHistory({
                   </p>
 
                   <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                    Receipt: {payment.receiptNumber}
+                    Receipt: {payment.receiptNumber || "Not available"}
                   </p>
 
                   <p className="mt-1 text-xs text-[var(--color-text-muted)]">
@@ -84,6 +87,9 @@ export default function PaymentHistory({
                   variant="ghost"
                   size="sm"
                   onClick={() => onViewReceipt(payment)}
+                  aria-label={`View receipt ${
+                    payment.receiptNumber || "for payment"
+                  }`}
                 >
                   View receipt
                 </Button>

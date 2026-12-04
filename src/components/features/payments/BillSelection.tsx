@@ -53,17 +53,21 @@ export default function BillSelection({
       Number(bill.outstandingAmount) > 0
   );
 
-  if (payableBills.length === 0) {
-    return (
-      <EmptyState
-        title="No payable bills found"
-        description="There are currently no outstanding bills assigned to your routes."
-        icon={<Receipt size={24} />}
-        className="py-6"
-      />
-    );
-  }
 
+if (payableBills.length === 0) {
+  return (
+    <EmptyState
+      title="No payable bills found"
+      description={
+        bills.length === 0
+          ? "No bills are currently available for your assigned routes."
+          : "All available bills have been paid."
+      }
+      icon={<Receipt size={24} />}
+      className="py-6"
+    />
+  );
+}
   return (
     <div className="space-y-3">
       {payableBills.map((bill) => {

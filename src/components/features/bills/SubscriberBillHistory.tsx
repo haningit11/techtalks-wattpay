@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -61,7 +60,7 @@ function formatBillingMonth(value: string) {
 
 // Preserve the exact monetary value returned by the backend.
 function formatMoney(amount: string, currency: string) {
-  return `${currency} ${amount}`;
+  return `${currency} ${amount || "0.00"}`;
 }
 
 export default function SubscriberBillHistory() {
@@ -127,7 +126,10 @@ export default function SubscriberBillHistory() {
 
   if (isLoading) {
     return (
-      <section aria-label="Bill history" aria-busy="true">
+      <section
+        aria-label="Bill history"
+        aria-busy="true"
+      >
         <div className="space-y-4">
           {[1, 2].map((item) => (
             <div
@@ -169,7 +171,10 @@ export default function SubscriberBillHistory() {
   }
 
   return (
-    <section aria-label="Bill history" className="space-y-4">
+    <section
+      aria-label="Bill history"
+      className="space-y-4"
+    >
       {bills.map((bill) => (
         <article
           key={bill.id}
@@ -183,6 +188,10 @@ export default function SubscriberBillHistory() {
 
               <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
                 {bill.amperageSnapshot}A subscription
+              </p>
+
+              <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+                {bill.route?.name ?? "Route unavailable"}
               </p>
             </div>
 
@@ -258,10 +267,18 @@ export default function SubscriberBillHistory() {
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
   return (
     <div>
-      <p className="text-xs text-[var(--color-text-secondary)]">{label}</p>
+      <p className="text-xs text-[var(--color-text-secondary)]">
+        {label}
+      </p>
 
       <p className="mt-1 text-sm font-medium text-[var(--color-text)]">
         {value}

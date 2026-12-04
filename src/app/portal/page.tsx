@@ -52,7 +52,10 @@ async function SubscriberPortalContent() {
           className="portal-section"
         >
           <div className="portal-section-heading">
-            <div className="portal-section-icon portal-section-icon-blue">
+            <div
+              className="portal-section-icon portal-section-icon-blue"
+              aria-hidden="true"
+            >
               <FileText size={21} />
             </div>
 
@@ -73,7 +76,10 @@ async function SubscriberPortalContent() {
           className="portal-section"
         >
           <div className="portal-section-heading">
-            <div className="portal-section-icon portal-section-icon-teal">
+            <div
+              className="portal-section-icon portal-section-icon-teal"
+              aria-hidden="true"
+            >
               <ReceiptText size={21} />
             </div>
 
@@ -96,7 +102,7 @@ export default function PortalPage() {
   return (
     <Suspense
       fallback={
-        <div className="portal-loading">
+        <div className="portal-loading" role="status" aria-live="polite">
           Loading subscriber portal...
         </div>
       }

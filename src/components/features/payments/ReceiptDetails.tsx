@@ -1,4 +1,3 @@
-
 "use client";
 
 import { CheckCircle2, FileText } from "lucide-react";
@@ -83,7 +82,10 @@ export default function ReceiptDetails({
       {payment && (
         <div className="collector-receipt-print space-y-5">
           <div className="flex items-center gap-3">
-            <span className="collector-receipt-check">
+            <span
+              className="collector-receipt-check"
+              aria-hidden="true"
+            >
               <CheckCircle2 size={24} />
             </span>
 
@@ -105,13 +107,16 @@ export default function ReceiptDetails({
           <div className="collector-receipt-details">
             <div>
               <span>Receipt number</span>
-              <strong>{payment.receiptNumber}</strong>
+              <strong>
+                {payment.receiptNumber || "Not available"}
+              </strong>
             </div>
 
             <div>
               <span>Subscriber</span>
               <strong>
-                {payment.bill.subscription.subscriber.fullName}
+                {payment.bill.subscription.subscriber.fullName ||
+                  "Unknown subscriber"}
               </strong>
             </div>
 
@@ -153,7 +158,10 @@ export default function ReceiptDetails({
               <div>
                 <span>Remaining balance</span>
                 <strong>
-                  {formatMoney(payment.remainingBalance, payment.currency)}
+                  {formatMoney(
+                    payment.remainingBalance,
+                    payment.currency
+                  )}
                 </strong>
               </div>
             )}

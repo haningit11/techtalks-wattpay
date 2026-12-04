@@ -75,7 +75,8 @@ export default function PaymentForm({
   onSubmit,
   formatMoney,
 }: PaymentFormProps) {
-  const balance = Number(selectedBillBalance);
+  const parsedBalance = Number(selectedBillBalance);
+  const balance = Number.isFinite(parsedBalance) ? parsedBalance : 0;
 
   return (
     <Card className="overflow-hidden">
@@ -84,6 +85,7 @@ export default function PaymentForm({
           <CreditCard
             size={20}
             className="text-[var(--color-primary)]"
+            aria-hidden="true"
           />
           <h3 className="font-semibold text-[var(--color-text)]">
             Record Payment
@@ -143,17 +145,8 @@ export default function PaymentForm({
                 step="0.01"
                 inputMode="decimal"
                 value={paymentAmount}
-                onChange={(event) =>
-                  onAmountChange(event.target.value)
-                }
-                placeholder="Enter amount"
-                leftIcon={<span>{selectedBill.currency}</span>}
-                helperText={`Maximum payment: ${formatMoney(
-                  selectedBillBalance,
-                  selectedBill.currency
-                )}`}
-                required
-                disabled={isSubmitting}
+                aria-invalid={Boolean(paymentAmount) && !paymentIsValid}
+                onChange={(event) => onAmountChange(event.target.value)}
               />
 
               <div>
@@ -174,7 +167,12 @@ export default function PaymentForm({
               </div>
 
               {message && (
-                <div aria-live="polite">
+                <div
+                  role={messageType === "error" ? "alert" : "status"}
+                  aria-live={
+                    messageType === "error" ? "assertive" : "polite"
+                  }
+                >
                   <Alert
                     message={message}
                     variant={
@@ -208,7 +206,7 @@ export default function PaymentForm({
             </form>
           ) : (
             <div className="collector-paid-state">
-              <CheckCircle2 size={25} />
+              <CheckCircle2 size={25} aria-hidden="true" />
               <div>
                 <p className="font-semibold">
                   This bill is fully paid
