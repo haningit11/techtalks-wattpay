@@ -30,7 +30,7 @@ describe("admin shell", () => {
 
   it("removes the old navigation cards from the landing page", () => {
     const html = renderToStaticMarkup(createElement(AdminPage));
-    expect(html).toContain("Admin dashboard");
+    expect(html).toContain("Loading collection dashboard");
     for (const label of ["R1", "R2", "R3", "wp-card-interactive"]) expect(html).not.toContain(label);
   });
 

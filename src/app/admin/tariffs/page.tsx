@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, CalendarDays, CheckCircle2, CircleDollarSign, Layers3, Plus, RefreshCw, X, Zap } from "lucide-react";
+import { CalendarDays, CheckCircle2, CircleDollarSign, Layers3, Plus, RefreshCw, X } from "lucide-react";
 import Button from "@/ui/components/actions/Button";
 import Input from "@/ui/components/forms/Input";
 import { Card, CardContent } from "@/ui/components/containers/Card";
@@ -90,9 +89,8 @@ export default function TariffManagementPage() {
   }
 
   return <main className="wp-container py-8 sm:py-10">
-    <Link href="/admin" className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-blue)]"><ArrowLeft size={16} /> Admin dashboard</Link>
     <div className="wp-page-header gap-5">
-      <div><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--color-teal)]"><Zap size={16} /> BILLING SETTINGS</div><h1 className="wp-page-title">Tariff Management</h1><p className="wp-page-description max-w-2xl">Manage monthly electricity pricing for each amperage tier.</p></div>
+      <div><h1 className="wp-page-title">Tariff Management</h1><p className="wp-page-description max-w-2xl">Manage monthly electricity pricing for each amperage tier.</p></div>
       <Button leftIcon={<Plus size={18} />} onClick={() => { successNotification.dismiss(); setForm({}); }}>Create tariff</Button>
     </div>
 
@@ -105,7 +103,7 @@ export default function TariffManagementPage() {
     {message && <div className="relative mb-5"><Alert className="pr-12" variant="success" message={message} /><button type="button" onClick={successNotification.dismiss} aria-label="Dismiss success notification" className="absolute right-3 top-3 rounded-md p-1 text-green-800 hover:bg-green-100"><X size={18} aria-hidden="true" /></button></div>}
     <Card><CardContent>
       <div className="flex flex-col gap-4 border-b border-[var(--color-border)] pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div><h2 className="text-xl">Monthly tariffs</h2><p className="mt-1 text-sm text-[var(--color-text-secondary)]">Review and manage your pricing plans.</p></div>
+        <div><h2 className="text-xl">Monthly tariffs</h2></div>
         <div className="grid gap-3 sm:grid-cols-2 lg:w-auto">
           <Input id="filter-month" type="month" label="Billing month" value={month} onChange={(event) => { if (event.target.value) { setMonth(event.target.value); successNotification.dismiss(); } }} />
           <div className="wp-form-field"><label className="wp-label" htmlFor="filter-status">Status</label><select id="filter-status" className="wp-select min-w-40" value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>

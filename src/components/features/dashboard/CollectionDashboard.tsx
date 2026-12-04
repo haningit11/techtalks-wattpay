@@ -17,7 +17,7 @@ export function DashboardView({ state, onMonthChange, onRetry }: { state: Dashbo
   return (
     <section aria-labelledby="collection-dashboard-title" className="mb-10 space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><h2 id="collection-dashboard-title" className="text-xl font-semibold text-[var(--color-text)]">Collection dashboard</h2><p className="mt-1 text-sm text-[var(--color-text-secondary)]">Billing month: {state.month}</p></div>
+        <div><h1 id="collection-dashboard-title" className="wp-page-title">Collection dashboard</h1><p className="wp-page-description">Billing month: {state.month}</p></div>
         <Input id="dashboard-month" label="Billing month" type="month" min="0001-01" max="9999-12" value={state.month} onChange={(event) => { if (/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) onMonthChange(event.target.value); }} />
       </div>
       {state.status === "error" ? <div className="space-y-3"><Alert variant="danger" message="Unable to load the dashboard. Please try again." /><Button onClick={onRetry}>Retry</Button></div> : (

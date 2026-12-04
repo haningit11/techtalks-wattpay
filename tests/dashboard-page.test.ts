@@ -22,7 +22,9 @@ describe("operator dashboard integration", () => {
     const stream = await renderToReadableStream(createElement(AdminPage));
     await stream.allReady;
     const html = await new Response(stream).text();
-    expect(html).toContain("Admin dashboard");
+    expect(html.match(/<main(?:\s|>)/g)).toHaveLength(1);
+    expect(html).not.toContain("Admin dashboard");
+    expect(html).toMatch(/<h1\b[^>]*>Collection dashboard<\/h1>/);
     for (const label of ["R1", "R2", "R3", "wp-card-interactive"]) expect(html).not.toContain(label);
     expect(html.match(/Collection dashboard/g)).toHaveLength(1);
     expect(html).toContain('type="month"');
