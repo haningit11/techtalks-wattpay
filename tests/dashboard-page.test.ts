@@ -22,12 +22,14 @@ describe("operator dashboard integration", () => {
     const stream = await renderToReadableStream(createElement(AdminPage));
     await stream.allReady;
     const html = await new Response(stream).text();
-    expect(html).toContain("Admin dashboard");
+    expect(html.match(/<main(?:\s|>)/g)).toHaveLength(1);
+    expect(html).not.toContain("Admin dashboard");
+    expect(html).toMatch(/<h1\b[^>]*>Collection dashboard<\/h1>/);
     for (const label of ["R1", "R2", "R3", "wp-card-interactive"]) expect(html).not.toContain(label);
     expect(html.match(/Collection dashboard/g)).toHaveLength(1);
     expect(html).toContain('type="month"');
     expect(connectionMock).toHaveBeenCalled();
-    const shell = renderToStaticMarkup(AdminShell({ fullName: "Operator", children: createElement(AdminPage) }));
+    const shell = renderToStaticMarkup(createElement(AdminShell, { fullName: "Operator" } as Parameters<typeof AdminShell>[0], createElement("div", null, "Page content")));
     for (const href of ["/admin", "/admin/subscribers", "/admin/routes", "/admin/readings", "/admin/tariffs", "/admin/bills"]) expect(shell).toContain(`href="${href}"`);
   });
   it("selects the UTC month after the request boundary resolves", async () => {
@@ -64,16 +66,16 @@ describe("operator dashboard integration", () => {
     await controller.load("2026-12");
     expect(fetcher).toHaveBeenCalledWith("/api/dashboard?billingMonth=2026-12-01", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     const html = view(controller.getState());
-for (const text of [
-  "Total billed",
-  "Payments received during this month",
-  "Outstanding balance",
-  "USD 100.00",
-  "USD 60.00",
-  "LBP 9000000000000000.50"
-]) {
-  expect(html).toContain(text);
-}
+    for (const text of [
+      "Total billed",
+      "Payments received during this month",
+      "Outstanding balance",
+      "USD 100.00",
+      "USD 60.00",
+      "LBP 9000000000000000.50"
+    ]) {
+      expect(html).toContain(text);
+    }
   });
   it("loads new months and retries errors", async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(success(data)).mockResolvedValueOnce(response({}, 503)).mockResolvedValueOnce(success({ ...empty, billingMonth: "2027-01-01" }));
@@ -96,6 +98,31 @@ for (const text of [
       await controller.load("2026-12");
       expect(controller.getState().status).toBe("error");
     }
+  });
+  it.each([
+    ["success", () => success(data)],
+    ["error", () => response({}, 503)],
+  ])("stops an outstanding request and ignores its late %s response", async (_result, makeResponse) => {
+    let resolveRequest!: (response: Response) => void;
+    let signal!: AbortSignal;
+    const fetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init!.signal as AbortSignal;
+      return new Promise<Response>((resolve) => { resolveRequest = resolve; });
+    });
+    const controller = createDashboardController("2026-12", fetcher);
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    const pending = controller.load("2026-12");
+    expect(signal.aborted).toBe(false);
+    expect(listener).toHaveBeenCalledOnce();
+    const stateBeforeStop = controller.getState();
+    controller.stop();
+    expect(signal.aborted).toBe(true);
+    resolveRequest(makeResponse());
+    await pending;
+    expect(controller.getState()).toBe(stateBeforeStop);
+    expect(controller.getState()).toEqual({ month: "2026-12", status: "loading" });
+    expect(listener).toHaveBeenCalledOnce();
   });
   it("ignores outdated responses even if abort is ignored", async () => {
     let resolveOld!: (response: Response) => void;

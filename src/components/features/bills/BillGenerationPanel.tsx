@@ -61,14 +61,16 @@ export function BillGenerationPanel() {
   return (
     <form onSubmit={handleSubmit} className="wp-card">
       <div className="wp-card-body" style={{ display: "grid", gap: "0.75rem" }}>
-        <h3>Generate monthly bills</h3>
-        <label>
-          Billing month
-          <input className="wp-input" type="month" value={month} onChange={(e) => setMonth(e.target.value)} required />
-        </label>
-        <button type="submit" className="wp-button wp-button-primary" disabled={running || !month}>
-          {running ? "Generating…" : "Generate bills"}
-        </button>
+        <h2 className="text-xl">Generate monthly bills</h2>
+        <div className="flex flex-col gap-3">
+          <label className="wp-field w-full">
+            <span className="wp-label">Billing month</span>
+            <input className="wp-input" type="month" value={month} onChange={(e) => setMonth(e.target.value)} required />
+          </label>
+          <button type="submit" className="wp-button wp-button-primary w-full" disabled={running || !month}>
+            {running ? "Generating…" : "Generate bills"}
+          </button>
+        </div>
 
         {error && <p role="alert" style={{ color: "#b91c1c" }}>{error}</p>}
 
