@@ -99,6 +99,31 @@ for (const text of [
       expect(controller.getState().status).toBe("error");
     }
   });
+  it.each([
+    ["success", () => success(data)],
+    ["error", () => response({}, 503)],
+  ])("stops an outstanding request and ignores its late %s response", async (_result, makeResponse) => {
+    let resolveRequest!: (response: Response) => void;
+    let signal!: AbortSignal;
+    const fetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init!.signal as AbortSignal;
+      return new Promise<Response>((resolve) => { resolveRequest = resolve; });
+    });
+    const controller = createDashboardController("2026-12", fetcher);
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    const pending = controller.load("2026-12");
+    expect(signal.aborted).toBe(false);
+    expect(listener).toHaveBeenCalledOnce();
+    const stateBeforeStop = controller.getState();
+    controller.stop();
+    expect(signal.aborted).toBe(true);
+    resolveRequest(makeResponse());
+    await pending;
+    expect(controller.getState()).toBe(stateBeforeStop);
+    expect(controller.getState()).toEqual({ month: "2026-12", status: "loading" });
+    expect(listener).toHaveBeenCalledOnce();
+  });
   it("ignores outdated responses even if abort is ignored", async () => {
     let resolveOld!: (response: Response) => void;
     const fetcher = vi.fn().mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveOld = resolve; })).mockResolvedValueOnce(success({ ...empty, billingMonth: "2027-01-01" }));
