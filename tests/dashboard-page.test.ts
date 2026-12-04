@@ -29,7 +29,7 @@ describe("operator dashboard integration", () => {
     expect(html.match(/Collection dashboard/g)).toHaveLength(1);
     expect(html).toContain('type="month"');
     expect(connectionMock).toHaveBeenCalled();
-    const shell = renderToStaticMarkup(AdminShell({ fullName: "Operator", children: createElement(AdminPage) }));
+    const shell = renderToStaticMarkup(createElement(AdminShell, { fullName: "Operator" } as Parameters<typeof AdminShell>[0], createElement("div", null, "Page content")));
     for (const href of ["/admin", "/admin/subscribers", "/admin/routes", "/admin/readings", "/admin/tariffs", "/admin/bills"]) expect(shell).toContain(`href="${href}"`);
   });
   it("selects the UTC month after the request boundary resolves", async () => {
