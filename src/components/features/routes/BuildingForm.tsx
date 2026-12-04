@@ -32,16 +32,16 @@ export function BuildingForm() {
   return (
     <form onSubmit={handleSubmit} className="wp-card">
       <div className="wp-card-body" style={{ display: "grid", gap: "0.75rem" }}>
-        <h3>Add a building</h3>
-        <label>
+        <h3 className="text-lg">Add a building</h3>
+        <label className="wp-form-field">
           Name
           <input className="wp-input" value={name} onChange={(e) => setName(e.target.value)} required maxLength={150} />
         </label>
-        <label>
+        <label className="wp-form-field">
           Address
           <input className="wp-input" value={address} onChange={(e) => setAddress(e.target.value)} required maxLength={255} />
         </label>
-        <label>
+        <label className="wp-form-field">
           Description (optional)
           <input className="wp-input" value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>

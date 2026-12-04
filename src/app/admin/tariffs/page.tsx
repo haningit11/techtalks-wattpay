@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, CalendarDays, CheckCircle2, CircleDollarSign, Layers3, Plus, RefreshCw, X, Zap } from "lucide-react";
+import { CalendarDays, CheckCircle2, CircleDollarSign, Layers3, Plus, RefreshCw, X } from "lucide-react";
 import Button from "@/ui/components/actions/Button";
 import Input from "@/ui/components/forms/Input";
 import { Card, CardContent } from "@/ui/components/containers/Card";
@@ -90,9 +89,8 @@ export default function TariffManagementPage() {
   }
 
   return <main className="wp-container py-8 sm:py-10">
-    <Link href="/admin" className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-blue)]"><ArrowLeft size={16} /> Admin dashboard</Link>
     <div className="wp-page-header gap-5">
-      <div><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--color-teal)]"><Zap size={16} /> BILLING SETTINGS</div><h1 className="wp-page-title">Tariff Management</h1><p className="wp-page-description max-w-2xl">Manage monthly electricity pricing for each amperage tier.</p></div>
+      <div><h1 className="wp-page-title">Tariff Management</h1><p className="wp-page-description max-w-2xl">Manage monthly electricity pricing for each amperage tier.</p></div>
       <Button leftIcon={<Plus size={18} />} onClick={() => { successNotification.dismiss(); setForm({}); }}>Create tariff</Button>
     </div>
 

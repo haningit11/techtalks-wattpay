@@ -58,8 +58,8 @@ export function AssignmentForm({
     <div style={{ display: "grid", gap: "1rem" }}>
       <form onSubmit={handleSubmit} className="wp-card">
         <div className="wp-card-body" style={{ display: "grid", gap: "0.75rem" }}>
-          <h3>Assign staff to a route</h3>
-          <label>
+          <h3 className="text-lg">Assign staff to a route</h3>
+          <label className="wp-form-field">
             Staff member
             <select className="wp-input" value={userId} onChange={(e) => setUserId(e.target.value)} required>
               <option value="">Choose…</option>
@@ -70,7 +70,7 @@ export function AssignmentForm({
               ))}
             </select>
           </label>
-          <label>
+          <label className="wp-form-field">
             Route (active routes only)
             <select className="wp-input" value={routeId} onChange={(e) => setRouteId(e.target.value)} required>
               <option value="">Choose…</option>
@@ -89,7 +89,8 @@ export function AssignmentForm({
       {assignments.length === 0 ? (
         <p className="wp-text-secondary">No staff assigned yet.</p>
       ) : (
-        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <div className="wp-table-wrapper">
+        <table className="wp-table min-w-[700px]">
           <thead>
             <tr>
               <th align="left">Staff</th>
@@ -117,6 +118,7 @@ export function AssignmentForm({
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );
