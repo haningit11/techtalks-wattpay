@@ -19,7 +19,7 @@ export type SubscriberBill = {
   route: {
     id: string;
     name: string;
-  };
+  } | null;
   amperageSnapshot: string;
   previousReadingSnapshot: string;
   currentReadingSnapshot: string;
@@ -33,14 +33,18 @@ export type SubscriberBill = {
   currency: string;
 };
 
-type BillsResponse = {
-  success: boolean;
-  data?: SubscriberBill[];
-  error?: {
-    code: string;
-    message: string;
-  };
-};
+type BillsResponse =
+  | {
+      success: true;
+      data: SubscriberBill[];
+    }
+  | {
+      success: false;
+      error?: {
+        code: string;
+        message: string;
+      };
+    };
 
 function formatBillingMonth(value: string) {
   const date = new Date(`${value.slice(0, 7)}-01T00:00:00`);
@@ -74,6 +78,11 @@ export default function SubscriberBillHistory() {
         setError(null);
 
         const response = await fetch("/api/bills", {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
+          cache: "no-store",
           signal: controller.signal,
         });
 
@@ -83,14 +92,14 @@ export default function SubscriberBillHistory() {
 
         if (!response.ok || !result?.success) {
           throw new Error(
-            result?.error?.message ?? "Unable to load your bills."
+            result && !result.success
+              ? result.error?.message ?? "Unable to load your bills."
+              : "Unable to load your bills."
           );
         }
 
         if (!Array.isArray(result.data)) {
-          throw new Error(
-            "The server returned an invalid bills response."
-          );
+          throw new Error("The server returned an invalid bills response.");
         }
 
         setBills(result.data);
@@ -127,6 +136,7 @@ export default function SubscriberBillHistory() {
             />
           ))}
         </div>
+
         <p className="sr-only">Loading bill history...</p>
       </section>
     );
@@ -139,9 +149,10 @@ export default function SubscriberBillHistory() {
         className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800"
       >
         <div className="flex items-center gap-2 font-semibold">
-          <AlertCircle size={18} />
+          <AlertCircle size={18} aria-hidden="true" />
           Unable to load bill history
         </div>
+
         <p className="mt-2 text-sm">{error}</p>
       </div>
     );
@@ -169,6 +180,7 @@ export default function SubscriberBillHistory() {
               <h3 className="text-base font-semibold text-[var(--color-text)]">
                 {formatBillingMonth(bill.billingMonth)}
               </h3>
+
               <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
                 {bill.amperageSnapshot}A subscription
               </p>
@@ -182,22 +194,27 @@ export default function SubscriberBillHistory() {
               label="Previous reading"
               value={`${bill.previousReadingSnapshot} kWh`}
             />
+
             <Detail
               label="Current reading"
               value={`${bill.currentReadingSnapshot} kWh`}
             />
+
             <Detail
               label="Consumption"
               value={`${bill.consumptionKwh} kWh`}
             />
+
             <Detail
               label="Rate per kWh"
               value={formatMoney(bill.ratePerKwh, bill.currency)}
             />
+
             <Detail
               label="Energy charge"
               value={formatMoney(bill.energyCharge, bill.currency)}
             />
+
             <Detail
               label="Fixed fee"
               value={formatMoney(bill.fixedFee, bill.currency)}
@@ -209,6 +226,7 @@ export default function SubscriberBillHistory() {
               <span className="text-[var(--color-text-secondary)]">
                 Total bill
               </span>
+
               <strong className="text-[var(--color-text)]">
                 {formatMoney(bill.totalAmount, bill.currency)}
               </strong>
@@ -218,6 +236,7 @@ export default function SubscriberBillHistory() {
               <span className="text-[var(--color-text-secondary)]">
                 Paid amount
               </span>
+
               <span className="font-medium text-[var(--color-text)]">
                 {formatMoney(bill.paidAmount, bill.currency)}
               </span>
@@ -227,6 +246,7 @@ export default function SubscriberBillHistory() {
               <span className="text-[var(--color-text-secondary)]">
                 Outstanding balance
               </span>
+
               <strong className="text-[var(--color-text)]">
                 {formatMoney(bill.outstandingAmount, bill.currency)}
               </strong>
@@ -242,6 +262,7 @@ function Detail({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <p className="text-xs text-[var(--color-text-secondary)]">{label}</p>
+
       <p className="mt-1 text-sm font-medium text-[var(--color-text)]">
         {value}
       </p>

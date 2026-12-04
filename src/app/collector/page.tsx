@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Search,
   Users,
@@ -44,8 +43,14 @@ import EmptyState from "@/ui/components/feedback/EmptyState";
 
 import type {
   Bill as ApiBill,
+  BillsListResponse,
+  PaymentWithContext,
+  PaymentsListResponse,
   CreatePaymentResponse,
 } from "@/types/billing";
+/* =========================================================
+   TYPES
+========================================================= */
 
 /* =========================================================
    TYPES
@@ -54,7 +59,6 @@ import type {
 type Route = {
   id: string;
   name: string;
-  district: string;
   subscriberIds: string[];
 };
 
@@ -62,16 +66,10 @@ type Subscriber = {
   id: string;
   name: string;
   address: string;
-  phone: string;
   amperage: number;
   routeId: string;
 };
 
-/**
- * Bills use Aya's confirmed GET /api/bills contract.
- * Monetary and consumption values remain strings, as returned
- * by the API.
- */
 type Bill = ApiBill;
 
 type Payment = {
@@ -80,10 +78,20 @@ type Payment = {
   billId: string;
   amount: number;
   date: string;
-  currency?: string;
-  receiptNumber?: string;
-  notes?: string | null;
+  currency: string;
+  receiptNumber: string;
+  notes: string | null;
   remainingBalance?: number;
+  bill: {
+    billingMonth: string;
+    totalAmount: number;
+    currency: string;
+    subscription: {
+      subscriber: {
+        fullName: string;
+      };
+    };
+  };
 };
 
 type CollectorPaymentHistoryRecord = PaymentHistoryRecord & {
@@ -106,228 +114,6 @@ type CollectorReceiptPayment = CollectorPaymentHistoryRecord & {
 
 type VisitStatus = "VISITED" | "NOT_VISITED";
 type SubscriberFilter = "all" | "not-visited" | "outstanding";
-
-/* =========================================================
-   TEMPORARY DEMO DATA
-
-   Bills follow Aya's confirmed API response structure.
-   Replace these mock records with GET /api/bills later.
-========================================================= */
-
-const routes: Route[] = [
-  {
-    id: "RT-001",
-    name: "Downtown Route",
-    district: "Central District",
-    subscriberIds: ["SUB-001", "SUB-002"],
-  },
-  {
-    id: "RT-002",
-    name: "North Route",
-    district: "North District",
-    subscriberIds: ["SUB-003", "SUB-004"],
-  },
-];
-
-/**
- * The API Bill response does not currently include phone numbers.
- * Keep this additional directory data separate from the bill contract.
- */
-const subscribers: Subscriber[] = [
-  {
-    id: "SUB-001",
-    name: "Ahmad Hassan",
-    address: "Building A, Floor 2",
-    phone: "03 123 456",
-    amperage: 10,
-    routeId: "RT-001",
-  },
-  {
-    id: "SUB-002",
-    name: "Maya Khalil",
-    address: "Building A, Floor 3",
-    phone: "70 234 567",
-    amperage: 15,
-    routeId: "RT-001",
-  },
-  {
-    id: "SUB-003",
-    name: "Omar Nasser",
-    address: "Building B, Floor 1",
-    phone: "71 345 678",
-    amperage: 10,
-    routeId: "RT-002",
-  },
-  {
-    id: "SUB-004",
-    name: "Lina Saleh",
-    address: "Building C, Floor 4",
-    phone: "76 456 789",
-    amperage: 20,
-    routeId: "RT-002",
-  },
-];
-
-/**
- * These objects intentionally match Aya's Bills API contract:
- * - billingMonth
- * - status
- * - subscriber
- * - route
- * - monetary and consumption values as strings
- */
-const initialBills: Bill[] = [
-  {
-    id: "BILL-2026-001",
-    billingMonth: "2026-10-01",
-    status: "PARTIALLY_PAID",
-    subscriber: {
-      id: "SUB-001",
-      fullName: "Ahmad Hassan",
-      address: "Building A, Floor 2",
-    },
-    route: {
-      id: "RT-001",
-      name: "Downtown Route",
-    },
-    amperageSnapshot: "10.00",
-    previousReadingSnapshot: "2000.000",
-    currentReadingSnapshot: "2080.000",
-    consumptionKwh: "80.000",
-    ratePerKwh: "0.4500",
-    energyCharge: "36.00",
-    fixedFee: "14.00",
-    totalAmount: "50.00",
-    paidAmount: "20.00",
-    outstandingAmount: "30.00",
-    currency: "USD",
-  },
-  {
-    id: "BILL-2026-002",
-    billingMonth: "2026-11-01",
-    status: "UNPAID",
-    subscriber: {
-      id: "SUB-001",
-      fullName: "Ahmad Hassan",
-      address: "Building A, Floor 2",
-    },
-    route: {
-      id: "RT-001",
-      name: "Downtown Route",
-    },
-    amperageSnapshot: "10.00",
-    previousReadingSnapshot: "2080.000",
-    currentReadingSnapshot: "2180.000",
-    consumptionKwh: "100.000",
-    ratePerKwh: "0.4500",
-    energyCharge: "45.00",
-    fixedFee: "20.00",
-    totalAmount: "65.00",
-    paidAmount: "0.00",
-    outstandingAmount: "65.00",
-    currency: "USD",
-  },
-  {
-    id: "BILL-2026-003",
-    billingMonth: "2026-11-01",
-    status: "PAID",
-    subscriber: {
-      id: "SUB-002",
-      fullName: "Maya Khalil",
-      address: "Building A, Floor 3",
-    },
-    route: {
-      id: "RT-001",
-      name: "Downtown Route",
-    },
-    amperageSnapshot: "15.00",
-    previousReadingSnapshot: "1500.000",
-    currentReadingSnapshot: "1600.000",
-    consumptionKwh: "100.000",
-    ratePerKwh: "0.5500",
-    energyCharge: "55.00",
-    fixedFee: "20.00",
-    totalAmount: "75.00",
-    paidAmount: "75.00",
-    outstandingAmount: "0.00",
-    currency: "USD",
-  },
-  {
-    id: "BILL-2026-004",
-    billingMonth: "2026-10-01",
-    status: "UNPAID",
-    subscriber: {
-      id: "SUB-003",
-      fullName: "Omar Nasser",
-      address: "Building B, Floor 1",
-    },
-    route: {
-      id: "RT-002",
-      name: "North Route",
-    },
-    amperageSnapshot: "10.00",
-    previousReadingSnapshot: "3000.000",
-    currentReadingSnapshot: "3060.000",
-    consumptionKwh: "60.000",
-    ratePerKwh: "0.4500",
-    energyCharge: "27.00",
-    fixedFee: "18.00",
-    totalAmount: "45.00",
-    paidAmount: "0.00",
-    outstandingAmount: "45.00",
-    currency: "USD",
-  },
-  {
-    id: "BILL-2026-005",
-    billingMonth: "2026-11-01",
-    status: "PARTIALLY_PAID",
-    subscriber: {
-      id: "SUB-004",
-      fullName: "Lina Saleh",
-      address: "Building C, Floor 4",
-    },
-    route: {
-      id: "RT-002",
-      name: "North Route",
-    },
-    amperageSnapshot: "20.00",
-    previousReadingSnapshot: "4000.000",
-    currentReadingSnapshot: "4120.000",
-    consumptionKwh: "120.000",
-    ratePerKwh: "0.5500",
-    energyCharge: "66.00",
-    fixedFee: "24.00",
-    totalAmount: "90.00",
-    paidAmount: "40.00",
-    outstandingAmount: "50.00",
-    currency: "USD",
-  },
-];
-
-const initialPayments: Payment[] = [
-  {
-    id: "PAY-001",
-    subscriberId: "SUB-001",
-    billId: "BILL-2026-001",
-    amount: 20,
-    date: "2026-11-10",
-  },
-  {
-    id: "PAY-002",
-    subscriberId: "SUB-002",
-    billId: "BILL-2026-003",
-    amount: 75,
-    date: "2026-11-21",
-  },
-  {
-    id: "PAY-003",
-    subscriberId: "SUB-004",
-    billId: "BILL-2026-005",
-    amount: 40,
-    date: "2026-11-21",
-  },
-];
-
 /* =========================================================
    HELPERS
 ========================================================= */
@@ -448,25 +234,24 @@ function getSubscriberTotals(subscriberId: string, bills: Bill[]) {
    PAGE
 ========================================================= */
 
+/* =========================================================
+   PAGE
+========================================================= */
+
 export default function CollectorPage() {
-  const [bills, setBills] = useState<Bill[]>(initialBills);
-  const [payments, setPayments] = useState<Payment[]>(initialPayments);
+  const [bills, setBills] = useState<Bill[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
 
-  const [selectedRouteId, setSelectedRouteId] = useState("RT-001");
-  const [selectedSubscriberId, setSelectedSubscriberId] =
-    useState("SUB-001");
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
-  const [selectedBillId, setSelectedBillId] =
-    useState("BILL-2026-001");
+  const [selectedRouteId, setSelectedRouteId] = useState("");
+  const [selectedSubscriberId, setSelectedSubscriberId] = useState("");
+  const [selectedBillId, setSelectedBillId] = useState("");
 
   const [visitStatuses, setVisitStatuses] = useState<
     Record<string, VisitStatus>
-  >({
-    "SUB-001": "VISITED",
-    "SUB-002": "NOT_VISITED",
-    "SUB-003": "NOT_VISITED",
-    "SUB-004": "VISITED",
-  });
+  >({});
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<SubscriberFilter>("all");
@@ -476,13 +261,11 @@ export default function CollectorPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const pendingPaymentRef = useRef<{
-  billId: string;
-  amount: string;
-  notes: string;
-  idempotencyKey: string;
-} | null>(null);
-
-
+    billId: string;
+    amount: string;
+    notes: string;
+    idempotencyKey: string;
+  } | null>(null);
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<
@@ -491,6 +274,232 @@ export default function CollectorPage() {
 
   const [receiptPayment, setReceiptPayment] =
     useState<CollectorReceiptPayment | null>(null);
+
+  /* =========================================================
+     LOAD COLLECTOR DATA
+  ========================================================= */
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadCollectorData() {
+      setIsLoading(true);
+      setLoadError("");
+
+      try {
+        const [billsResponse, paymentsResponse] = await Promise.all([
+          fetch("/api/bills", {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+            },
+            cache: "no-store",
+            signal: controller.signal,
+          }),
+
+          fetch("/api/payments", {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+            },
+            cache: "no-store",
+            signal: controller.signal,
+          }),
+        ]);
+
+        const [billsResult, paymentsResult] = await Promise.all([
+          billsResponse.json() as Promise<BillsListResponse>,
+          paymentsResponse.json() as Promise<PaymentsListResponse>,
+        ]);
+
+        if (!billsResponse.ok || !billsResult.success) {
+          throw new Error(
+            billsResult.success
+              ? "Unable to load bills."
+              : billsResult.error.message
+          );
+        }
+
+        if (!paymentsResponse.ok || !paymentsResult.success) {
+          throw new Error(
+            paymentsResult.success
+              ? "Unable to load payment history."
+              : paymentsResult.error.message
+          );
+        }
+
+        const apiBills = billsResult.data;
+
+        const apiPayments: Payment[] = paymentsResult.data.map(
+          (payment: PaymentWithContext) => ({
+            id: payment.id,
+            subscriberId: payment.bill.subscription.subscriber.id,
+            billId: payment.billId,
+            amount: toNumber(payment.amount),
+            date: payment.paymentDate.slice(0, 10),
+            currency: payment.currency,
+            receiptNumber: payment.receiptNumber,
+            notes: payment.notes,
+            bill: {
+              billingMonth: payment.bill.billingMonth,
+              totalAmount: toNumber(payment.bill.totalAmount),
+              currency: payment.bill.currency,
+              subscription: {
+                subscriber: {
+                  fullName:
+                    payment.bill.subscription.subscriber.fullName,
+                },
+              },
+            },
+          })
+        );
+
+        if (controller.signal.aborted) return;
+
+        setBills(apiBills);
+        setPayments(apiPayments);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load collector data. Please try again."
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    loadCollectorData();
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  /* =========================================================
+     DERIVE ROUTES AND SUBSCRIBERS FROM API BILLS
+
+     The current Bills API returns route and subscriber
+     information with each bill. It does not provide a
+     separate assigned-subscriber directory.
+  ========================================================= */
+
+  const subscribers = useMemo<Subscriber[]>(() => {
+    const subscriberMap = new Map<string, Subscriber>();
+
+    for (const bill of bills) {
+      const subscriberId = bill.subscriber.id;
+
+      if (!subscriberMap.has(subscriberId)) {
+        subscriberMap.set(subscriberId, {
+          id: subscriberId,
+          name: bill.subscriber.fullName,
+          address: bill.subscriber.address,
+          amperage: toNumber(bill.amperageSnapshot),
+          routeId: bill.route.id,
+        });
+      }
+    }
+
+    return Array.from(subscriberMap.values());
+  }, [bills]);
+
+  const routes = useMemo<Route[]>(() => {
+    const routeMap = new Map<string, Route>();
+
+    for (const bill of bills) {
+      const routeId = bill.route.id;
+
+      if (!routeMap.has(routeId)) {
+        routeMap.set(routeId, {
+          id: routeId,
+          name: bill.route.name,
+          subscriberIds: [],
+        });
+      }
+
+      const route = routeMap.get(routeId)!;
+
+      if (!route.subscriberIds.includes(bill.subscriber.id)) {
+        route.subscriberIds.push(bill.subscriber.id);
+      }
+    }
+
+    return Array.from(routeMap.values());
+  }, [bills]);
+
+  /* =========================================================
+     INITIAL SELECTION
+  ========================================================= */
+
+  useEffect(() => {
+    if (isLoading || loadError) return;
+
+    if (routes.length === 0) {
+      setSelectedRouteId("");
+      setSelectedSubscriberId("");
+      setSelectedBillId("");
+      return;
+    }
+
+    const currentRouteExists = routes.some(
+      (route) => route.id === selectedRouteId
+    );
+
+    const nextRouteId = currentRouteExists
+      ? selectedRouteId
+      : routes[0].id;
+
+    if (nextRouteId !== selectedRouteId) {
+      setSelectedRouteId(nextRouteId);
+    }
+
+    const routeSubscribers = subscribers.filter(
+      (subscriber) => subscriber.routeId === nextRouteId
+    );
+
+    const currentSubscriberExists = routeSubscribers.some(
+      (subscriber) => subscriber.id === selectedSubscriberId
+    );
+
+    const nextSubscriberId = currentSubscriberExists
+      ? selectedSubscriberId
+      : routeSubscribers[0]?.id ?? "";
+
+    if (nextSubscriberId !== selectedSubscriberId) {
+      setSelectedSubscriberId(nextSubscriberId);
+    }
+
+    const subscriberBills = bills.filter(
+      (bill) => bill.subscriber.id === nextSubscriberId
+    );
+
+    const currentBillExists = subscriberBills.some(
+      (bill) => bill.id === selectedBillId
+    );
+
+    if (!currentBillExists) {
+      const nextBill =
+        subscriberBills.find(
+          (bill) => getBillBalance(bill) > 0
+        ) ?? subscriberBills[0];
+
+      setSelectedBillId(nextBill?.id ?? "");
+    }
+  }, [
+    isLoading,
+    loadError,
+    routes,
+    subscribers,
+    bills,
+    selectedRouteId,
+    selectedSubscriberId,
+    selectedBillId,
+  ]);
 
   /* =========================================================
      SELECTED DATA
@@ -510,18 +519,12 @@ export default function CollectorPage() {
       bill.subscriber.id === selectedSubscriberId
   );
 
-  const routeSubscribers = subscribers.filter(
-    (subscriber) => subscriber.routeId === selectedRouteId
-  );
+
 
   const subscriberBills = bills.filter(
     (bill) => bill.subscriber.id === selectedSubscriberId
   );
 
-  /**
-   * Map Aya's API bill shape to the existing BillSelection component
-   * without changing the component's UI contract.
-   */
   const subscriberCollectorBills: CollectorBill[] =
     subscriberBills.map((bill) => ({
       id: bill.id,
@@ -535,22 +538,26 @@ export default function CollectorPage() {
       status: getBillStatus(bill),
     }));
 
-  const subscriberPayments: CollectorPaymentHistoryRecord[] = payments
-  .filter(
-    (payment) => payment.subscriberId === selectedSubscriberId
-  )
-  .sort((a, b) => b.date.localeCompare(a.date))
-  .map((payment) => ({
-    id: payment.id,
-    subscriberId: payment.subscriberId,
-    billId: payment.billId,
-    amount: payment.amount,
-    currency: payment.currency ?? "USD",
-    paymentDate: payment.date,
-    receiptNumber: payment.receiptNumber ?? payment.id,
-    notes: payment.notes ?? null,
-    remainingBalance: payment.remainingBalance,
-  }));
+  const subscriberPayments: CollectorPaymentHistoryRecord[] =
+    payments
+      .filter(
+        (payment) => payment.subscriberId === selectedSubscriberId
+      )
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((payment) => ({
+        id: payment.id,
+        subscriberId: payment.subscriberId,
+        billId: payment.billId,
+        amount: payment.amount,
+        currency: payment.currency,
+        paymentDate: payment.date,
+        receiptNumber: payment.receiptNumber,
+        notes: payment.notes,
+        remainingBalance: payment.remainingBalance,
+      }));
+const routeSubscribers = subscribers.filter(
+  (subscriber) => subscriber.routeId === selectedRouteId
+);
 
   /* =========================================================
      ROUTE STATISTICS
@@ -669,6 +676,10 @@ export default function CollectorPage() {
      EVENT HANDLERS
   ========================================================= */
 
+   /* =========================================================
+     EVENT HANDLERS
+  ========================================================= */
+
   function clearPaymentFeedback() {
     setMessage("");
     setMessageType("");
@@ -690,9 +701,9 @@ export default function CollectorPage() {
         )
       : [];
 
-    const firstCollectableBill = nextBills.find(
-      (bill) => getBillBalance(bill) > 0
-    );
+    const firstCollectableBill =
+      nextBills.find((bill) => getBillBalance(bill) > 0) ??
+      nextBills[0];
 
     setSelectedRouteId(routeId);
     setSelectedSubscriberId(firstSubscriber?.id ?? "");
@@ -701,6 +712,7 @@ export default function CollectorPage() {
     setSearch("");
     setFilter("all");
     setPaymentAmount("");
+    setNotes("");
     clearPaymentFeedback();
   }
 
@@ -709,24 +721,27 @@ export default function CollectorPage() {
       (bill) => bill.subscriber.id === subscriberId
     );
 
-    const firstCollectableBill = nextSubscriberBills.find(
-      (bill) => getBillBalance(bill) > 0
-    );
+    const firstCollectableBill =
+      nextSubscriberBills.find(
+        (bill) => getBillBalance(bill) > 0
+      ) ?? nextSubscriberBills[0];
 
     setSelectedSubscriberId(subscriberId);
     setSelectedBillId(firstCollectableBill?.id ?? "");
 
     setPaymentAmount("");
+    setNotes("");
     clearPaymentFeedback();
   }
 
   function handleBillChange(billId: string) {
     const bill = bills.find((item) => item.id === billId);
 
-    if (!bill || getBillBalance(bill) <= 0) return;
+    if (!bill) return;
 
     setSelectedBillId(billId);
     setPaymentAmount("");
+    setNotes("");
     clearPaymentFeedback();
   }
 
@@ -740,148 +755,99 @@ export default function CollectorPage() {
     }));
   }
 
-  async function handleRecordPayment(event: FormEvent<HTMLFormElement>) {
-  event.preventDefault();
+  async function handleRecordPayment(
+    event: FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
 
-  if (isSubmitting || !selectedSubscriber || !selectedBill) return;
+    if (isSubmitting || !selectedSubscriber || !selectedBill) {
+      return;
+    }
 
-  // Never submit the hardcoded demo bills to the real API.
-  const isDemoBill = initialBills.some(
-    (bill) => bill.id === selectedBill.id
-  );
+    const amount = Number(paymentAmount);
+    const remainingBalance = getBillBalance(selectedBill);
+    const normalizedAmount = amount.toFixed(2);
+    const normalizedNotes = notes.trim();
 
-  if (isDemoBill) {
-    setMessage(
-      "These are demo bills. Real payment recording will be available when the Bills API is connected."
-    );
-    setMessageType("error");
-    return;
-  }
-
-  const amount = Number(paymentAmount);
-  const remainingBalance = getBillBalance(selectedBill);
-  const normalizedAmount = amount.toFixed(2);
-  const normalizedNotes = notes.trim();
-
-  if (!Number.isFinite(amount) || amount <= 0) {
-    setMessage("Enter a payment amount greater than zero.");
-    setMessageType("error");
-    return;
-  }
-
-  if (amount > remainingBalance) {
-    setMessage(
-      `Payment cannot exceed the remaining balance of ${formatMoney(
-        remainingBalance,
-        selectedBill.currency
-      )}.`
-    );
-    setMessageType("error");
-    return;
-  }
-
-  // Reuse the same key when retrying an identical payment.
-  // A changed bill, amount, or note gets a new key.
-  const pendingPayment = pendingPaymentRef.current;
-
-  const idempotencyKey =
-    pendingPayment &&
-    pendingPayment.billId === selectedBill.id &&
-    pendingPayment.amount === normalizedAmount &&
-    pendingPayment.notes === normalizedNotes
-      ? pendingPayment.idempotencyKey
-      : crypto.randomUUID();
-
-  pendingPaymentRef.current = {
-    billId: selectedBill.id,
-    amount: normalizedAmount,
-    notes: normalizedNotes,
-    idempotencyKey,
-  };
-
-  setIsSubmitting(true);
-  setMessage("");
-  setMessageType("");
-
-  try {
-    const response = await fetch("/api/payments", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        billId: selectedBill.id,
-        amount: normalizedAmount,
-        idempotencyKey,
-        ...(normalizedNotes ? { notes: normalizedNotes } : {}),
-      }),
-    });
-
-    const result =
-      (await response.json()) as CreatePaymentResponse;
-
-    if (!result.success) {
-      setMessage(result.error.message || "Unable to record payment.");
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setMessage("Enter a payment amount greater than zero.");
       setMessageType("error");
       return;
     }
 
-    if (!response.ok) {
-      setMessage("The payment could not be recorded. Please try again.");
+    if (amount > remainingBalance) {
+      setMessage(
+        `Payment cannot exceed the remaining balance of ${formatMoney(
+          remainingBalance,
+          selectedBill.currency
+        )}.`
+      );
       setMessageType("error");
       return;
     }
 
-    const data = result.data;
-    const recordedPayment = data.payment;
-    const subscriberId =
-      recordedPayment.bill.subscription.subscriber.id;
+    // Reuse the same key when retrying an identical payment.
+    const pendingPayment = pendingPaymentRef.current;
 
-    const paymentDate = recordedPayment.paymentDate.slice(0, 10);
-    const newRemainingBalance = toNumber(data.remainingBalance);
+    const idempotencyKey =
+      pendingPayment &&
+      pendingPayment.billId === selectedBill.id &&
+      pendingPayment.amount === normalizedAmount &&
+      pendingPayment.notes === normalizedNotes
+        ? pendingPayment.idempotencyKey
+        : crypto.randomUUID();
 
-    const newPayment: Payment = {
-      id: recordedPayment.id,
-      subscriberId,
-      billId: recordedPayment.billId,
-      amount: toNumber(recordedPayment.amount),
-      date: paymentDate,
-      currency: recordedPayment.currency,
-      receiptNumber: data.receiptNumber,
-      notes: recordedPayment.notes,
-      remainingBalance: newRemainingBalance,
+    pendingPaymentRef.current = {
+      billId: selectedBill.id,
+      amount: normalizedAmount,
+      notes: normalizedNotes,
+      idempotencyKey,
     };
 
-    // Use the server's confirmed payment and balance values.
-    setPayments((previous) => [newPayment, ...previous]);
+    setIsSubmitting(true);
+    setMessage("");
+    setMessageType("");
 
-    setBills((previous) =>
-      previous.map((bill) =>
-        bill.id === recordedPayment.billId
-          ? {
-              ...bill,
-              paidAmount: data.paidTotal,
-              outstandingAmount: data.remainingBalance,
-              status: data.billStatus,
-            }
-          : bill
-      )
-    );
+    try {
+      const response = await fetch("/api/payments", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          billId: selectedBill.id,
+          amount: normalizedAmount,
+          idempotencyKey,
+          ...(normalizedNotes
+            ? { notes: normalizedNotes }
+            : {}),
+        }),
+      });
 
-    setReceiptPayment({
-      id: recordedPayment.id,
-      subscriberId,
-      billId: recordedPayment.billId,
-      amount: toNumber(recordedPayment.amount),
-      currency: recordedPayment.currency,
-      paymentDate,
-      receiptNumber: data.receiptNumber,
-      notes: recordedPayment.notes,
-      remainingBalance: newRemainingBalance,
-      bill: {
-        billingMonth: formatBillingMonth(
-          recordedPayment.bill.billingMonth
-        ),
+      const result =
+        (await response.json()) as CreatePaymentResponse;
+
+      if (!response.ok || !result.success) {
+        setMessage(
+          result.success
+            ? "The payment could not be recorded. Please try again."
+            : result.error.message || "Unable to record payment."
+        );
+        setMessageType("error");
+        return;
+      }
+
+      const data = result.data;
+      const recordedPayment = data.payment;
+      const subscriberId =
+        recordedPayment.bill.subscription.subscriber.id;
+
+      const paymentDate = recordedPayment.paymentDate.slice(0, 10);
+      const newRemainingBalance = toNumber(data.remainingBalance);
+
+      const paymentBill = {
+        billingMonth: recordedPayment.bill.billingMonth,
         totalAmount: toNumber(recordedPayment.bill.totalAmount),
         currency: recordedPayment.bill.currency,
         subscription: {
@@ -890,28 +856,78 @@ export default function CollectorPage() {
               recordedPayment.bill.subscription.subscriber.fullName,
           },
         },
-      },
-    });
+      };
 
-    pendingPaymentRef.current = null;
+      const newPayment: Payment = {
+        id: recordedPayment.id,
+        subscriberId,
+        billId: recordedPayment.billId,
+        amount: toNumber(recordedPayment.amount),
+        date: paymentDate,
+        currency: recordedPayment.currency,
+        receiptNumber: data.receiptNumber,
+        notes: recordedPayment.notes,
+        remainingBalance: newRemainingBalance,
+        bill: paymentBill,
+      };
 
-    setPaymentAmount("");
-    setNotes("");
-    setMessage(
-      `Payment recorded successfully. Receipt: ${data.receiptNumber}`
-    );
-    setMessageType("success");
-  } catch {
-    // Keep the idempotency key so an identical retry cannot
-    // accidentally create a duplicate payment.
-    setMessage(
-      "A network error occurred. Please retry the same payment."
-    );
-    setMessageType("error");
-  } finally {
-    setIsSubmitting(false);
+      // Update the UI using the server-confirmed payment.
+      setPayments((previous) => [
+        newPayment,
+        ...previous.filter(
+          (payment) => payment.id !== newPayment.id
+        ),
+      ]);
+
+      setBills((previous) =>
+        previous.map((bill) =>
+          bill.id === recordedPayment.billId
+            ? {
+                ...bill,
+                paidAmount: data.paidTotal,
+                outstandingAmount: data.remainingBalance,
+                status: data.billStatus,
+              }
+            : bill
+        )
+      );
+
+      setReceiptPayment({
+        id: recordedPayment.id,
+        subscriberId,
+        billId: recordedPayment.billId,
+        amount: toNumber(recordedPayment.amount),
+        currency: recordedPayment.currency,
+        paymentDate,
+        receiptNumber: data.receiptNumber,
+        notes: recordedPayment.notes,
+        remainingBalance: newRemainingBalance,
+        bill: {
+          ...paymentBill,
+          billingMonth: formatBillingMonth(
+            paymentBill.billingMonth
+          ),
+        },
+      });
+
+      pendingPaymentRef.current = null;
+
+      setPaymentAmount("");
+      setNotes("");
+      setMessage(
+        `Payment recorded successfully. Receipt: ${data.receiptNumber}`
+      );
+      setMessageType("success");
+    } catch {
+      // Preserve the idempotency key for a safe retry.
+      setMessage(
+        "A network error occurred. Please retry the same payment."
+      );
+      setMessageType("error");
+    } finally {
+      setIsSubmitting(false);
+    }
   }
-}
 
   function handleViewReceipt(payment: PaymentHistoryRecord) {
     const originalPayment = payments.find(
@@ -920,29 +936,15 @@ export default function CollectorPage() {
 
     if (!originalPayment) return;
 
-    const originalBill = bills.find(
-      (bill) => bill.id === originalPayment.billId
-    );
-
-    const originalSubscriber = subscribers.find(
-      (subscriber) => subscriber.id === originalPayment.subscriberId
-    );
-
-    if (!originalBill || !originalSubscriber) return;
-
     setReceiptPayment({
       ...payment,
       subscriberId: originalPayment.subscriberId,
       remainingBalance: originalPayment.remainingBalance,
       bill: {
-        billingMonth: formatBillingMonth(originalBill.billingMonth),
-        totalAmount: toNumber(originalBill.totalAmount),
-        currency: originalBill.currency,
-        subscription: {
-          subscriber: {
-            fullName: originalSubscriber.name,
-          },
-        },
+        ...originalPayment.bill,
+        billingMonth: formatBillingMonth(
+          originalPayment.bill.billingMonth
+        ),
       },
     });
   }
@@ -988,6 +990,34 @@ export default function CollectorPage() {
             Select a route, track subscriber visits, and manage collected payments.
           </p>
         </section>
+                {/* API LOADING / ERROR */}
+        {isLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-text-secondary)]"
+          >
+            Loading your assigned bills and payment history...
+          </div>
+        )}
+
+        {loadError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-[var(--color-danger)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]"
+          >
+            {loadError}
+          </div>
+        )}
+
+        {!isLoading && !loadError && bills.length === 0 && (
+          <div
+            role="status"
+            className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-text-secondary)]"
+          >
+            No bills are currently available for your assigned routes.
+          </div>
+        )}
 
         {/* GLOBAL SUMMARY */}
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 sm:gap-4">
@@ -1125,7 +1155,7 @@ export default function CollectorPage() {
 
                     <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
                       <MapPin size={13} />
-                      {route.district}
+                      Subscribers with available bills
                     </p>
                   </div>
 
@@ -1175,7 +1205,7 @@ export default function CollectorPage() {
                   {selectedRoute.name}
                 </h3>
                 <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-                  {selectedRoute.district}
+                  Subscribers with available bills
                 </p>
               </div>
 
@@ -1489,9 +1519,7 @@ export default function CollectorPage() {
                           {selectedSubscriber.id} · {selectedSubscriber.address}
                         </p>
 
-                        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                          {selectedSubscriber.phone}
-                        </p>
+
 
                         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                           {selectedSubscriber.amperage}A subscription
