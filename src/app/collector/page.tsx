@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   Search,
   Users,
@@ -40,6 +40,7 @@ import Button from "@/ui/components/actions/Button";
 import Input from "@/ui/components/forms/Input";
 import StatusBadge from "@/ui/components/feedback/StatusBadge";
 import EmptyState from "@/ui/components/feedback/EmptyState";
+import Alert from "@/ui/components/feedback/Alert";
 
 import type {
   Bill as ApiBill,
@@ -201,7 +202,8 @@ function isValidPendingPayment(
     typeof pending.billId === "string" &&
     pending.billId.trim().length > 0 &&
     typeof pending.amount === "string" &&
-    pending.amount.trim().length > 0 &&
+    /^\d{1,10}\.\d{2}$/.test(pending.amount) &&
+    Number(pending.amount) > 0 &&
     typeof pending.notes === "string" &&
     typeof pending.idempotencyKey === "string" &&
     pending.idempotencyKey.trim().length > 0
@@ -295,10 +297,13 @@ export default function CollectorPage() {
   const [notes, setNotes] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [hasPendingPayment, setHasPendingPayment] = useState(false);
+  const [recovery, setRecovery] = useState<"checking" | "clear" | "pending" | "blocked" | "confirmed">("checking");
+  const hasPendingPayment = recovery !== "clear";
+  const [retryPayment, setRetryPayment] = useState<PendingPayment | null>(null);
 
   const pendingPaymentRef = useRef<PendingPayment | null>(null);
   const hasRestoredPendingPaymentRef = useRef(false);
+  const submissionInFlightRef = useRef(false);
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<
@@ -314,6 +319,85 @@ export default function CollectorPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+
+    function restorePendingPayment(loadedBills: Bill[]) {
+      if (hasRestoredPendingPaymentRef.current) {
+        return;
+      }
+
+      hasRestoredPendingPaymentRef.current = true;
+
+      let savedPayment: string | null;
+
+      try {
+        savedPayment = sessionStorage.getItem(
+          PENDING_PAYMENT_STORAGE_KEY
+        );
+      } catch {
+        setRecovery("blocked");
+        setMessage(
+          "Unable to access browser storage. Check your browser settings before creating a payment."
+        );
+        setMessageType("error");
+        return;
+      }
+
+      if (savedPayment === null) {
+        setRecovery("clear");
+        return;
+      }
+
+      let pending: unknown;
+
+      try {
+        pending = JSON.parse(savedPayment);
+      } catch {
+        setMessage(
+          "The saved payment attempt could not be read. Do not create another payment until the previous attempt is verified."
+        );
+        setMessageType("error");
+        setRecovery("blocked");
+        return;
+      }
+
+      if (!isValidPendingPayment(pending)) {
+        setMessage(
+          "The saved payment details are invalid. Do not create another payment until the previous attempt is resolved."
+        );
+        setMessageType("error");
+        setRecovery("blocked");
+        return;
+      }
+
+      // Preserve the original request and idempotency key.
+      pendingPaymentRef.current = pending;
+      setRetryPayment(pending);
+      setRecovery("pending");
+
+      const bill = loadedBills.find(
+        (item) => item.id === pending.billId
+      );
+
+      if (!bill) {
+        setMessage(
+          "A previous payment attempt is saved, but its bill is not currently available. The original payment details are preserved. Do not create a new payment."
+        );
+        setMessageType("error");
+        return;
+      }
+
+      setSelectedRouteId(bill.route.id);
+      setSelectedSubscriberId(bill.subscriber.id);
+      setSelectedBillId(bill.id);
+
+      setPaymentAmount(pending.amount);
+      setNotes(pending.notes);
+
+      setMessage(
+        "A previous payment attempt is pending. Retry the same payment to safely complete it."
+      );
+      setMessageType("error");
+    }
 
     async function loadBills() {
       setIsLoading(true);
@@ -341,6 +425,7 @@ export default function CollectorPage() {
 
         if (controller.signal.aborted) return;
 
+        restorePendingPayment(result.data);
         setBills(result.data);
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -433,88 +518,6 @@ export default function CollectorPage() {
       controller.abort();
     };
   }, []);
-
-  /* =========================================================
-     RESTORE PENDING PAYMENT
-  ========================================================= */
-
-  useEffect(() => {
-    if (
-      isLoading ||
-      loadError ||
-      hasRestoredPendingPaymentRef.current
-    ) {
-      return;
-    }
-
-    hasRestoredPendingPaymentRef.current = true;
-
-    let savedPayment: string | null;
-
-    try {
-      savedPayment = sessionStorage.getItem(
-        PENDING_PAYMENT_STORAGE_KEY
-      );
-    } catch {
-      setMessage(
-        "Unable to access browser storage. Check your browser settings before creating a payment."
-      );
-      setMessageType("error");
-      return;
-    }
-
-    if (!savedPayment) return;
-
-    let pending: unknown;
-
-    try {
-      pending = JSON.parse(savedPayment);
-    } catch {
-      setMessage(
-        "The saved payment attempt could not be read. Do not create another payment until the previous attempt is verified."
-      );
-      setMessageType("error");
-      setHasPendingPayment(true);
-      return;
-    }
-
-    if (!isValidPendingPayment(pending)) {
-      setMessage(
-        "The saved payment details are invalid. Do not create another payment until the previous attempt is resolved."
-      );
-      setMessageType("error");
-      setHasPendingPayment(true);
-      return;
-    }
-
-    // Preserve the original request and idempotency key.
-    pendingPaymentRef.current = pending;
-    setHasPendingPayment(true);
-
-    const bill = bills.find(
-      (item) => item.id === pending.billId
-    );
-
-    if (!bill) {
-      setMessage(
-        "A previous payment attempt is saved, but its bill is not currently available. The original payment details are preserved. Do not create a new payment."
-      );
-      setMessageType("error");
-      return;
-    }
-
-    setSelectedRouteId(bill.route.id);
-    setSelectedSubscriberId(bill.subscriber.id);
-    setSelectedBillId(bill.id);
-
-    setPaymentAmount(pending.amount);
-    setNotes(pending.notes);
-
-    setMessage(
-      "A previous payment attempt is pending. Retry the same payment to safely complete it."
-    );
-    setMessageType("error");
-  }, [isLoading, loadError, bills]);
 
   /* =========================================================
      DERIVE ROUTES AND SUBSCRIBERS FROM API BILLS
@@ -766,7 +769,8 @@ export default function CollectorPage() {
   const numericPayment = Number(paymentAmount);
 
   const paymentIsValid =
-    paymentAmount.trim() !== "" &&
+    recovery === "pending" && retryPayment?.billId === selectedBillId ? true :
+    recovery === "clear" && paymentAmount.trim() !== "" &&
     Number.isFinite(numericPayment) &&
     numericPayment > 0 &&
     numericPayment <= selectedBillBalance;
@@ -816,8 +820,10 @@ export default function CollectorPage() {
     clearPaymentFeedback();
   }
 
-  function handleSubscriberChange(subscriberId: string) {
+  function handleSubscriberChange(event: MouseEvent<HTMLButtonElement>) {
     if (pendingPaymentRef.current || hasPendingPayment) return;
+    const subscriberId = event.currentTarget.dataset.subscriberId;
+    if (!subscriberId) return;
 
     const nextSubscriberBills = bills.filter(
       (bill) => bill.subscriber.id === subscriberId
@@ -870,9 +876,12 @@ export default function CollectorPage() {
   ) {
     event.preventDefault();
 
-    if (isSubmitting || !selectedSubscriber || !selectedBill) {
+    if (submissionInFlightRef.current || isSubmitting || !selectedSubscriber || !selectedBill || recovery === "checking" || recovery === "blocked" || recovery === "confirmed") {
       return;
     }
+
+    const pendingPayment = pendingPaymentRef.current;
+    if (recovery === "pending" && (!pendingPayment || pendingPayment.billId !== selectedBill.id)) return;
 
     const amount = Number(paymentAmount);
     const remainingBalance = getBillBalance(selectedBill);
@@ -886,7 +895,7 @@ export default function CollectorPage() {
       return;
     }
 
-    if (amount > remainingBalance) {
+    if (!pendingPayment && amount > remainingBalance) {
       setMessage(
         `Payment cannot exceed the remaining balance of ${formatMoney(
           remainingBalance,
@@ -898,8 +907,6 @@ export default function CollectorPage() {
     }
 
     // Never replace an unresolved payment with a different request.
-    const pendingPayment = pendingPaymentRef.current;
-
     if (
       pendingPayment &&
       (
@@ -920,13 +927,14 @@ export default function CollectorPage() {
     const idempotencyKey =
       pendingPayment?.idempotencyKey ?? crypto.randomUUID();
 
-    const newPendingPayment: PendingPayment = {
+    const newPendingPayment: PendingPayment = pendingPayment ?? {
       billId: selectedBill.id,
       amount: normalizedAmount,
       notes: normalizedNotes,
       idempotencyKey,
     };
 
+    submissionInFlightRef.current = true;
     // Persist before sending the request.
     try {
       sessionStorage.setItem(
@@ -934,6 +942,8 @@ export default function CollectorPage() {
         JSON.stringify(newPendingPayment)
       );
     } catch {
+      submissionInFlightRef.current = false;
+      if (!pendingPayment) setRecovery("blocked");
       setMessage(
         "Unable to safely save this payment attempt. Please check your browser storage and try again."
       );
@@ -942,7 +952,8 @@ export default function CollectorPage() {
     }
 
     pendingPaymentRef.current = newPendingPayment;
-    setHasPendingPayment(true);
+    setRetryPayment(newPendingPayment);
+    setRecovery("pending");
 
     setIsSubmitting(true);
     setMessage("");
@@ -1055,16 +1066,18 @@ export default function CollectorPage() {
       });
 
       // Clear the pending request only after confirmed success.
-      pendingPaymentRef.current = null;
-      setHasPendingPayment(false);
-
       try {
         sessionStorage.removeItem(
           PENDING_PAYMENT_STORAGE_KEY
         );
+        pendingPaymentRef.current = null;
+        setRetryPayment(null);
+        setRecovery("clear");
       } catch {
-        // Payment is already confirmed.
-        // Do not treat storage cleanup failure as payment failure.
+        setRecovery("confirmed");
+        setMessage(`Payment recorded successfully. Receipt: ${data.receiptNumber}. Browser storage could not be cleared; clear the saved attempt before recording another payment.`);
+        setMessageType("success");
+        return;
       }
 
       setPaymentAmount("");
@@ -1081,6 +1094,7 @@ export default function CollectorPage() {
       );
       setMessageType("error");
     } finally {
+      submissionInFlightRef.current = false;
       setIsSubmitting(false);
     }
   }
@@ -1088,6 +1102,22 @@ export default function CollectorPage() {
   /* =========================================================
      VIEW RECEIPT
   ========================================================= */
+
+  function clearConfirmedPendingPayment() {
+    try {
+      sessionStorage.removeItem(PENDING_PAYMENT_STORAGE_KEY);
+      pendingPaymentRef.current = null;
+      setRetryPayment(null);
+      setRecovery("clear");
+      setMessage("Payment confirmed and saved attempt cleared.");
+      setMessageType("success");
+      setPaymentAmount("");
+      setNotes("");
+    } catch {
+      setMessage("Payment is confirmed, but browser storage could not be cleared. Try again before recording another payment.");
+      setMessageType("success");
+    }
+  }
 
   function handleViewReceipt(payment: PaymentHistoryRecord) {
     const originalPayment = payments.find(
@@ -1166,6 +1196,13 @@ export default function CollectorPage() {
             className="rounded-xl border border-[var(--color-danger)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]"
           >
             {loadError}
+          </div>
+        )}
+
+        {(recovery === "blocked" || recovery === "confirmed" || (recovery === "pending" && !bills.some((bill) => bill.id === retryPayment?.billId))) && message && (
+          <div role={recovery === "confirmed" ? "status" : "alert"} className="space-y-2">
+            <Alert variant={recovery === "confirmed" ? "success" : "danger"} message={message} />
+            {recovery === "confirmed" && <Button type="button" onClick={clearConfirmedPendingPayment}>Clear saved attempt</Button>}
           </div>
         )}
 
@@ -1603,9 +1640,8 @@ export default function CollectorPage() {
                       <button
                         key={subscriber.id}
                         type="button"
-                        onClick={() =>
-                          handleSubscriberChange(subscriber.id)
-                        }
+                        data-subscriber-id={subscriber.id}
+                        onClick={handleSubscriberChange}
                         aria-pressed={active}
                         disabled={hasPendingPayment}
                         className={`collector-subscriber-row ${
@@ -1861,6 +1897,7 @@ export default function CollectorPage() {
                   paymentAmount={paymentAmount}
                   notes={notes}
                   isSubmitting={isSubmitting}
+                  retrying={recovery === "pending" && retryPayment?.billId === selectedBillId}
                   paymentIsValid={paymentIsValid}
                   message={message}
                   messageType={messageType}

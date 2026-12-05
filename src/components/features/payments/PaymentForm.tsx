@@ -33,6 +33,7 @@ interface PaymentFormProps {
   notes: string;
   paymentIsValid: boolean;
   isSubmitting: boolean;
+  retrying?: boolean;
   message: string;
   messageType: "success" | "error" | "";
   receiptNumber?: string | null;
@@ -67,6 +68,7 @@ export default function PaymentForm({
   notes,
   paymentIsValid,
   isSubmitting,
+  retrying = false,
   message,
   messageType,
   receiptNumber,
@@ -95,7 +97,7 @@ export default function PaymentForm({
 
       <CardContent>
         {selectedBill ? (
-          balance > 0 ? (
+          balance > 0 || retrying ? (
             <form onSubmit={onSubmit} className="space-y-4">
               <div className="collector-payment-summary">
                 <div>
@@ -141,10 +143,11 @@ export default function PaymentForm({
                 label="Payment Amount"
                 type="number"
                 min="0.01"
-                max={balance}
+                max={retrying ? undefined : balance}
                 step="0.01"
                 inputMode="decimal"
                 value={paymentAmount}
+                readOnly={retrying}
                 aria-invalid={Boolean(paymentAmount) && !paymentIsValid}
                 onChange={(event) => onAmountChange(event.target.value)}
               />
@@ -162,6 +165,7 @@ export default function PaymentForm({
                   rows={3}
                   maxLength={500}
                   disabled={isSubmitting}
+                  readOnly={retrying}
                   className="wp-input w-full"
                 />
               </div>
@@ -214,6 +218,7 @@ export default function PaymentForm({
                 <p className="mt-1 text-xs">
                   There is no remaining balance to collect.
                 </p>
+                {message && <p role={messageType === "error" ? "alert" : "status"}>{message}</p>}
               </div>
             </div>
           )
