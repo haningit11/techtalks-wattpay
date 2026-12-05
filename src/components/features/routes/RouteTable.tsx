@@ -26,7 +26,8 @@ export function RouteTable({ routes }: { routes: Route[] }) {
   return (
     <>
       {error && <p role="alert" style={{ color: "#b91c1c" }}>{error}</p>}
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <div className="wp-table-wrapper">
+      <table className="wp-table min-w-[600px]">
         <thead>
           <tr>
             <th align="left">Name</th>
@@ -52,6 +53,7 @@ export function RouteTable({ routes }: { routes: Route[] }) {
           ))}
         </tbody>
       </table>
+      </div>
     </>
   );
 }

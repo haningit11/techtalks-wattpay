@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { auth } from "@/auth";
 import { billFilterSchema } from "@/lib/validators/bill.schema";
 import { listBills } from "@/server/services/billing.service";
@@ -11,12 +12,14 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 // Only Operators reach this page: admin/layout.tsx already checks the role.
 export default function BillsAdminPage({ searchParams }: { searchParams: SearchParams }) {
   return (
-    <main className="wp-container">
+    <main className="wp-container py-8 sm:py-10">
       <header className="wp-page-header">
-        <h1 className="wp-page-title">Bills</h1>
-        <p className="wp-page-description">
-          Generate monthly bills from approved readings and tariffs, and review each bill's breakdown.
-        </p>
+        <div>
+          <h1 className="wp-page-title">Bills</h1>
+          <p className="wp-page-description">
+            Generate monthly bills from approved readings and tariffs, and review each bill&apos;s breakdown.
+          </p>
+        </div>
       </header>
       <div style={{ display: "grid", gap: "2rem" }}>
         <BillGenerationPanel />
@@ -34,6 +37,7 @@ function first(value: string | string[] | undefined) {
 }
 
 async function BillsList({ searchParams }: { searchParams: SearchParams }) {
+  await connection();
   const params = await searchParams;
   const month = first(params.month) || undefined; // "2026-11" from the month picker
   const status = first(params.status) || undefined;
@@ -49,7 +53,7 @@ async function BillsList({ searchParams }: { searchParams: SearchParams }) {
 
   return (
     <section style={{ display: "grid", gap: "1rem" }}>
-      <h2>Generated bills</h2>
+      <h2 className="text-xl">Generated bills</h2>
       <BillFilters month={month} status={status} />
       {!filter.success && <p role="alert" style={{ color: "#b91c1c" }}>Invalid filter. Please choose again.</p>}
       <BillTable bills={bills} />

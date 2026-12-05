@@ -5,7 +5,8 @@ export function BuildingTable({ buildings }: { buildings: Building[] }) {
     return <p className="wp-text-secondary">No buildings yet. Add the first one above.</p>;
   }
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+    <div className="wp-table-wrapper">
+    <table className="wp-table min-w-[600px]">
       <thead>
         <tr>
           <th align="left">Name</th>
@@ -23,5 +24,6 @@ export function BuildingTable({ buildings }: { buildings: Building[] }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

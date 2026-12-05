@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { ArrowLeft, Plus, Users } from "lucide-react";
+import { Plus } from "lucide-react";
 import Button from "@/ui/components/actions/Button";
 import { Card, CardContent } from "@/ui/components/containers/Card";
 import Alert from "@/ui/components/feedback/Alert";
@@ -144,9 +143,8 @@ export default function SubscriberManagementPage() {
   }
 
   return <main className="wp-container py-8 sm:py-10">
-    <Link href="/admin" className="mb-6 inline-flex items-center gap-2 text-sm font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-blue)]"><ArrowLeft size={16} /> Admin dashboard</Link>
     <div className="wp-page-header gap-5">
-      <div><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--color-teal)]"><Users size={16} /> SUBSCRIBER SERVICES</div><h1 className="wp-page-title">Subscriber Management</h1><p className="wp-page-description max-w-2xl">Manage subscriber records and prepare new service registrations.</p></div>
+      <div><h1 className="wp-page-title">Subscriber Management</h1><p className="wp-page-description max-w-2xl">Manage subscriber records and prepare new service registrations.</p></div>
       <Button leftIcon={<Plus size={18} />} onClick={() => { setCustomer(emptyCustomer); setErrors({}); setAccountErrors({}); setSubscriptionErrors({}); setRegistrationError(""); setRegistrationSuccess(""); setOpen(true); setEditing(null); }} disabled={open || registering}>New subscriber</Button>
     </div>
     {registrationSuccess && <div className="mb-6"><Alert variant="success" message={registrationSuccess} /></div>}
@@ -164,7 +162,7 @@ export default function SubscriberManagementPage() {
         <div className="flex flex-wrap items-center gap-3 border-t border-[var(--color-border)] pt-5"><Button onClick={registerSubscriber} loading={registering} disabled={places.kind !== "ready"}>Create subscriber</Button></div>
       </div>
     </CardContent></Card>}
-    <Card><CardContent><h2 className="text-xl">Subscribers</h2><p className="mt-1 text-sm text-[var(--color-text-secondary)]">View and manage your subscriber records.</p>
+    <Card><CardContent><h2 className="text-xl">Subscribers</h2>
       {error && <div className="mt-4"><Alert variant="danger" message={error} /></div>}
       {accountTarget && <div className="mt-5 space-y-4"><h3 className="text-lg">Add login for {accountTarget.fullName}</h3><SubscriberAccountForm value={account} onChange={setAccount} errors={accountErrors} disabled={!!busyId} /><div className="flex gap-3"><Button onClick={createAccount} loading={!!busyId}>Create account</Button><Button variant="secondary" disabled={!!busyId} onClick={() => { setAccountTarget(null); setAccount({ email: "", password: "", confirmPassword: "" }); }}>Cancel</Button></div></div>}
       {editing && <div className="mt-5 space-y-4"><h3 className="text-lg">Edit subscriber</h3><SubscriberForm value={customer} onChange={setCustomer} places={places} errors={errors} loading={!!busyId} currentRoute={editing.route} /><div className="flex gap-3"><Button onClick={saveSubscriber} loading={!!busyId} disabled={places.kind !== "ready"}>Save changes</Button><Button variant="secondary" disabled={!!busyId} onClick={() => { setEditing(null); setCustomer(emptyCustomer); }}>Cancel</Button></div></div>}

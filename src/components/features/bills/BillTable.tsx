@@ -17,14 +17,15 @@ export function BillTable({ bills }: { bills: BillRow[] }) {
   }
 
   return (
-    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+    <div className="wp-table-wrapper">
+    <table className="wp-table min-w-[800px]">
       <thead>
         <tr>
           <th align="left">Month</th>
           <th align="left">Subscriber</th>
           <th align="left">Route</th>
-          <th align="right">Total</th>
-          <th align="right">Outstanding</th>
+          <th className="text-right">Total</th>
+          <th className="text-right">Outstanding</th>
           <th align="left">Status</th>
           <th />
         </tr>
@@ -54,5 +55,6 @@ export function BillTable({ bills }: { bills: BillRow[] }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
