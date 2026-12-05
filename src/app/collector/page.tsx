@@ -48,9 +48,6 @@ import type {
   PaymentsListResponse,
   CreatePaymentResponse,
 } from "@/types/billing";
-/* =========================================================
-   TYPES
-========================================================= */
 
 /* =========================================================
    TYPES
@@ -112,8 +109,23 @@ type CollectorReceiptPayment = CollectorPaymentHistoryRecord & {
   };
 };
 
+type PendingPayment = {
+  billId: string;
+  amount: string;
+  notes: string;
+  idempotencyKey: string;
+};
+
 type VisitStatus = "VISITED" | "NOT_VISITED";
 type SubscriberFilter = "all" | "not-visited" | "outstanding";
+
+/* =========================================================
+   CONSTANTS
+========================================================= */
+
+const PENDING_PAYMENT_STORAGE_KEY =
+  "wattpay:collector:pending-payment";
+
 /* =========================================================
    HELPERS
 ========================================================= */
@@ -176,6 +188,26 @@ function getBillStatus(bill: Bill): BillStatus {
   return bill.status;
 }
 
+function isValidPendingPayment(
+  value: unknown
+): value is PendingPayment {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const pending = value as Record<string, unknown>;
+
+  return (
+    typeof pending.billId === "string" &&
+    pending.billId.trim().length > 0 &&
+    typeof pending.amount === "string" &&
+    pending.amount.trim().length > 0 &&
+    typeof pending.notes === "string" &&
+    typeof pending.idempotencyKey === "string" &&
+    pending.idempotencyKey.trim().length > 0
+  );
+}
+
 function getSubscriberCollectionStatus(
   subscriberId: string,
   bills: Bill[]
@@ -209,7 +241,10 @@ function getSubscriberCollectionStatus(
   return "PARTIALLY_COLLECTED";
 }
 
-function getSubscriberTotals(subscriberId: string, bills: Bill[]) {
+function getSubscriberTotals(
+  subscriberId: string,
+  bills: Bill[]
+) {
   const subscriberBills = bills.filter(
     (bill) => bill.subscriber.id === subscriberId
   );
@@ -234,24 +269,20 @@ function getSubscriberTotals(subscriberId: string, bills: Bill[]) {
    PAGE
 ========================================================= */
 
-/* =========================================================
-   PAGE
-========================================================= */
-
 export default function CollectorPage() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
 
-
   const [isLoading, setIsLoading] = useState(true);
-const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
-const [isPaymentsLoading, setIsPaymentsLoading] = useState(true);
-const [paymentsLoadError, setPaymentsLoadError] = useState("");
+  const [isPaymentsLoading, setIsPaymentsLoading] = useState(true);
+  const [paymentsLoadError, setPaymentsLoadError] = useState("");
 
-const [requestedSelectedRouteId, setSelectedRouteId] = useState("");
-const [requestedSelectedSubscriberId, setSelectedSubscriberId] = useState("");
-const [requestedSelectedBillId, setSelectedBillId] = useState("");
+  const [requestedSelectedRouteId, setSelectedRouteId] = useState("");
+  const [requestedSelectedSubscriberId, setSelectedSubscriberId] =
+    useState("");
+  const [requestedSelectedBillId, setSelectedBillId] = useState("");
 
   const [visitStatuses, setVisitStatuses] = useState<
     Record<string, VisitStatus>
@@ -262,14 +293,12 @@ const [requestedSelectedBillId, setSelectedBillId] = useState("");
 
   const [paymentAmount, setPaymentAmount] = useState("");
   const [notes, setNotes] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const pendingPaymentRef = useRef<{
-    billId: string;
-    amount: string;
-    notes: string;
-    idempotencyKey: string;
-  } | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [hasPendingPayment, setHasPendingPayment] = useState(false);
+
+  const pendingPaymentRef = useRef<PendingPayment | null>(null);
+  const hasRestoredPendingPaymentRef = useRef(false);
 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<
@@ -279,136 +308,216 @@ const [requestedSelectedBillId, setSelectedBillId] = useState("");
   const [receiptPayment, setReceiptPayment] =
     useState<CollectorReceiptPayment | null>(null);
 
-/* =========================================================
-   LOAD COLLECTOR DATA
-========================================================= */
+  /* =========================================================
+     LOAD COLLECTOR DATA
+  ========================================================= */
 
-useEffect(() => {
-  const controller = new AbortController();
+  useEffect(() => {
+    const controller = new AbortController();
 
-  async function loadBills() {
-    setIsLoading(true);
-    setLoadError("");
+    async function loadBills() {
+      setIsLoading(true);
+      setLoadError("");
 
-    try {
-      const response = await fetch("/api/bills", {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-        },
-        cache: "no-store",
-        signal: controller.signal,
-      });
+      try {
+        const response = await fetch("/api/bills", {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        });
 
-      const result = (await response.json()) as BillsListResponse;
+        const result = (await response.json()) as BillsListResponse;
 
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.success
-            ? "Unable to load bills."
-            : result.error.message
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.success
+              ? "Unable to load bills."
+              : result.error.message
+          );
+        }
+
+        if (controller.signal.aborted) return;
+
+        setBills(result.data);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+
+        setLoadError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load bills. Please try again."
         );
-      }
-
-      if (controller.signal.aborted) return;
-
-      setBills(result.data);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : "Unable to load bills. Please try again."
-      );
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsLoading(false);
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
     }
-  }
 
-  async function loadPayments() {
-    setIsPaymentsLoading(true);
-    setPaymentsLoadError("");
+    async function loadPayments() {
+      setIsPaymentsLoading(true);
+      setPaymentsLoadError("");
 
-    try {
-      const response = await fetch("/api/payments", {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-        },
-        cache: "no-store",
-        signal: controller.signal,
-      });
+      try {
+        const response = await fetch("/api/payments", {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        });
 
-      const result =
-        (await response.json()) as PaymentsListResponse;
+        const result =
+          (await response.json()) as PaymentsListResponse;
 
-      if (!response.ok || !result.success) {
-        throw new Error(
-          result.success
-            ? "Unable to load payment history."
-            : result.error.message
-        );
-      }
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.success
+              ? "Unable to load payment history."
+              : result.error.message
+          );
+        }
 
-      if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
 
-      const apiPayments: Payment[] = result.data.map(
-        (payment: PaymentWithContext) => ({
-          id: payment.id,
-          subscriberId: payment.bill.subscription.subscriber.id,
-          billId: payment.billId,
-          amount: toNumber(payment.amount),
-          date: payment.paymentDate.slice(0, 10),
-          currency: payment.currency,
-          receiptNumber: payment.receiptNumber,
-          notes: payment.notes,
-          bill: {
-            billingMonth: payment.bill.billingMonth,
-            totalAmount: toNumber(payment.bill.totalAmount),
-            currency: payment.bill.currency,
-            subscription: {
-              subscriber: {
-                fullName:
-                  payment.bill.subscription.subscriber.fullName,
+        const apiPayments: Payment[] = result.data.map(
+          (payment: PaymentWithContext) => ({
+            id: payment.id,
+            subscriberId: payment.bill.subscription.subscriber.id,
+            billId: payment.billId,
+            amount: toNumber(payment.amount),
+            date: payment.paymentDate.slice(0, 10),
+            currency: payment.currency,
+            receiptNumber: payment.receiptNumber,
+            notes: payment.notes,
+            bill: {
+              billingMonth: payment.bill.billingMonth,
+              totalAmount: toNumber(payment.bill.totalAmount),
+              currency: payment.bill.currency,
+              subscription: {
+                subscriber: {
+                  fullName:
+                    payment.bill.subscription.subscriber.fullName,
+                },
               },
             },
-          },
-        })
-      );
+          })
+        );
 
-      setPayments(apiPayments);
-    } catch (error) {
-      if (controller.signal.aborted) return;
+        setPayments(apiPayments);
+      } catch (error) {
+        if (controller.signal.aborted) return;
 
-      setPayments([]);
-      setPaymentsLoadError(
-        error instanceof Error
-          ? error.message
-          : "Unable to load payment history. Please try again."
-      );
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsPaymentsLoading(false);
+        setPayments([]);
+
+        setPaymentsLoadError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load payment history. Please try again."
+        );
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsPaymentsLoading(false);
+        }
       }
     }
-  }
 
-  loadBills();
-  loadPayments();
+    loadBills();
+    loadPayments();
 
-  return () => {
-    controller.abort();
-  };
-}, []);
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  /* =========================================================
+     RESTORE PENDING PAYMENT
+  ========================================================= */
+
+  useEffect(() => {
+    if (
+      isLoading ||
+      loadError ||
+      hasRestoredPendingPaymentRef.current
+    ) {
+      return;
+    }
+
+    hasRestoredPendingPaymentRef.current = true;
+
+    let savedPayment: string | null;
+
+    try {
+      savedPayment = sessionStorage.getItem(
+        PENDING_PAYMENT_STORAGE_KEY
+      );
+    } catch {
+      setMessage(
+        "Unable to access browser storage. Check your browser settings before creating a payment."
+      );
+      setMessageType("error");
+      return;
+    }
+
+    if (!savedPayment) return;
+
+    let pending: unknown;
+
+    try {
+      pending = JSON.parse(savedPayment);
+    } catch {
+      setMessage(
+        "The saved payment attempt could not be read. Do not create another payment until the previous attempt is verified."
+      );
+      setMessageType("error");
+      setHasPendingPayment(true);
+      return;
+    }
+
+    if (!isValidPendingPayment(pending)) {
+      setMessage(
+        "The saved payment details are invalid. Do not create another payment until the previous attempt is resolved."
+      );
+      setMessageType("error");
+      setHasPendingPayment(true);
+      return;
+    }
+
+    // Preserve the original request and idempotency key.
+    pendingPaymentRef.current = pending;
+    setHasPendingPayment(true);
+
+    const bill = bills.find(
+      (item) => item.id === pending.billId
+    );
+
+    if (!bill) {
+      setMessage(
+        "A previous payment attempt is saved, but its bill is not currently available. The original payment details are preserved. Do not create a new payment."
+      );
+      setMessageType("error");
+      return;
+    }
+
+    setSelectedRouteId(bill.route.id);
+    setSelectedSubscriberId(bill.subscriber.id);
+    setSelectedBillId(bill.id);
+
+    setPaymentAmount(pending.amount);
+    setNotes(pending.notes);
+
+    setMessage(
+      "A previous payment attempt is pending. Retry the same payment to safely complete it."
+    );
+    setMessageType("error");
+  }, [isLoading, loadError, bills]);
+
   /* =========================================================
      DERIVE ROUTES AND SUBSCRIBERS FROM API BILLS
-
-     The current Bills API returns route and subscriber
-     information with each bill. It does not provide a
-     separate assigned-subscriber directory.
   ========================================================= */
 
   const subscribers = useMemo<Subscriber[]>(() => {
@@ -459,10 +568,6 @@ useEffect(() => {
      INITIAL SELECTION
   ========================================================= */
 
-  /* =========================================================
-     INITIAL SELECTION
-  ========================================================= */
-
   const selectedRouteId = routes.some(
     (route) => route.id === requestedSelectedRouteId
   )
@@ -492,6 +597,7 @@ useEffect(() => {
           (bill) => getBillBalance(bill) > 0
         ) ?? subscriberBillsForSelection[0]
       )?.id ?? "";
+
   /* =========================================================
      SELECTED DATA
   ========================================================= */
@@ -509,8 +615,6 @@ useEffect(() => {
       bill.id === selectedBillId &&
       bill.subscriber.id === selectedSubscriberId
   );
-
-
 
   const subscriberBills = bills.filter(
     (bill) => bill.subscriber.id === selectedSubscriberId
@@ -546,7 +650,6 @@ useEffect(() => {
         notes: payment.notes,
         remainingBalance: payment.remainingBalance,
       }));
-
 
   /* =========================================================
      ROUTE STATISTICS
@@ -639,7 +742,14 @@ useEffect(() => {
 
       return matchesSearch && matchesFilter;
     });
-  }, [subscribers, selectedRouteId, search, filter, bills, visitStatuses]);
+  }, [
+    subscribers,
+    selectedRouteId,
+    search,
+    filter,
+    bills,
+    visitStatuses,
+  ]);
 
   /* =========================================================
      SELECTED SUBSCRIBER TOTALS
@@ -665,10 +775,6 @@ useEffect(() => {
      EVENT HANDLERS
   ========================================================= */
 
-   /* =========================================================
-     EVENT HANDLERS
-  ========================================================= */
-
   function clearPaymentFeedback() {
     setMessage("");
     setMessageType("");
@@ -676,7 +782,11 @@ useEffect(() => {
   }
 
   function handleRouteChange(routeId: string) {
-    const nextRoute = routes.find((route) => route.id === routeId);
+    if (pendingPaymentRef.current || hasPendingPayment) return;
+
+    const nextRoute = routes.find(
+      (route) => route.id === routeId
+    );
 
     if (!nextRoute) return;
 
@@ -702,10 +812,13 @@ useEffect(() => {
     setFilter("all");
     setPaymentAmount("");
     setNotes("");
+
     clearPaymentFeedback();
   }
 
   function handleSubscriberChange(subscriberId: string) {
+    if (pendingPaymentRef.current || hasPendingPayment) return;
+
     const nextSubscriberBills = bills.filter(
       (bill) => bill.subscriber.id === subscriberId
     );
@@ -720,10 +833,13 @@ useEffect(() => {
 
     setPaymentAmount("");
     setNotes("");
+
     clearPaymentFeedback();
   }
 
   function handleBillChange(billId: string) {
+    if (pendingPaymentRef.current || hasPendingPayment) return;
+
     const bill = bills.find((item) => item.id === billId);
 
     if (!bill) return;
@@ -731,6 +847,7 @@ useEffect(() => {
     setSelectedBillId(billId);
     setPaymentAmount("");
     setNotes("");
+
     clearPaymentFeedback();
   }
 
@@ -744,6 +861,10 @@ useEffect(() => {
     }));
   }
 
+  /* =========================================================
+     RECORD PAYMENT
+  ========================================================= */
+
   async function handleRecordPayment(
     event: FormEvent<HTMLFormElement>
   ) {
@@ -755,6 +876,7 @@ useEffect(() => {
 
     const amount = Number(paymentAmount);
     const remainingBalance = getBillBalance(selectedBill);
+
     const normalizedAmount = amount.toFixed(2);
     const normalizedNotes = notes.trim();
 
@@ -775,23 +897,52 @@ useEffect(() => {
       return;
     }
 
-    // Reuse the same key when retrying an identical payment.
+    // Never replace an unresolved payment with a different request.
     const pendingPayment = pendingPaymentRef.current;
 
-    const idempotencyKey =
+    if (
       pendingPayment &&
-      pendingPayment.billId === selectedBill.id &&
-      pendingPayment.amount === normalizedAmount &&
-      pendingPayment.notes === normalizedNotes
-        ? pendingPayment.idempotencyKey
-        : crypto.randomUUID();
+      (
+        pendingPayment.billId !== selectedBill.id ||
+        pendingPayment.amount !== normalizedAmount ||
+        pendingPayment.notes !== normalizedNotes
+      )
+    ) {
+      setMessage(
+        "A previous payment attempt is still pending. Retry it using the original payment details."
+      );
+      setMessageType("error");
+      return;
+    }
 
-    pendingPaymentRef.current = {
+    // Reuse the original key for retries.
+    // Generate a new key only for a new payment.
+    const idempotencyKey =
+      pendingPayment?.idempotencyKey ?? crypto.randomUUID();
+
+    const newPendingPayment: PendingPayment = {
       billId: selectedBill.id,
       amount: normalizedAmount,
       notes: normalizedNotes,
       idempotencyKey,
     };
+
+    // Persist before sending the request.
+    try {
+      sessionStorage.setItem(
+        PENDING_PAYMENT_STORAGE_KEY,
+        JSON.stringify(newPendingPayment)
+      );
+    } catch {
+      setMessage(
+        "Unable to safely save this payment attempt. Please check your browser storage and try again."
+      );
+      setMessageType("error");
+      return;
+    }
+
+    pendingPaymentRef.current = newPendingPayment;
+    setHasPendingPayment(true);
 
     setIsSubmitting(true);
     setMessage("");
@@ -805,11 +956,11 @@ useEffect(() => {
           Accept: "application/json",
         },
         body: JSON.stringify({
-          billId: selectedBill.id,
-          amount: normalizedAmount,
-          idempotencyKey,
-          ...(normalizedNotes
-            ? { notes: normalizedNotes }
+          billId: newPendingPayment.billId,
+          amount: newPendingPayment.amount,
+          idempotencyKey: newPendingPayment.idempotencyKey,
+          ...(newPendingPayment.notes
+            ? { notes: newPendingPayment.notes }
             : {}),
         }),
       });
@@ -829,11 +980,15 @@ useEffect(() => {
 
       const data = result.data;
       const recordedPayment = data.payment;
+
       const subscriberId =
         recordedPayment.bill.subscription.subscriber.id;
 
-      const paymentDate = recordedPayment.paymentDate.slice(0, 10);
-      const newRemainingBalance = toNumber(data.remainingBalance);
+      const paymentDate =
+        recordedPayment.paymentDate.slice(0, 10);
+
+      const newRemainingBalance =
+        toNumber(data.remainingBalance);
 
       const paymentBill = {
         billingMonth: recordedPayment.bill.billingMonth,
@@ -899,16 +1054,28 @@ useEffect(() => {
         },
       });
 
+      // Clear the pending request only after confirmed success.
       pendingPaymentRef.current = null;
+      setHasPendingPayment(false);
+
+      try {
+        sessionStorage.removeItem(
+          PENDING_PAYMENT_STORAGE_KEY
+        );
+      } catch {
+        // Payment is already confirmed.
+        // Do not treat storage cleanup failure as payment failure.
+      }
 
       setPaymentAmount("");
       setNotes("");
+
       setMessage(
         `Payment recorded successfully. Receipt: ${data.receiptNumber}`
       );
       setMessageType("success");
     } catch {
-      // Preserve the idempotency key for a safe retry.
+      // Preserve the original request and key for retry.
       setMessage(
         "A network error occurred. Please retry the same payment."
       );
@@ -917,6 +1084,10 @@ useEffect(() => {
       setIsSubmitting(false);
     }
   }
+
+  /* =========================================================
+     VIEW RECEIPT
+  ========================================================= */
 
   function handleViewReceipt(payment: PaymentHistoryRecord) {
     const originalPayment = payments.find(
@@ -944,7 +1115,6 @@ useEffect(() => {
 
   return (
     <div className="collector-page min-h-screen w-full overflow-x-hidden">
-
       {/* HEADER */}
       <header className="sticky top-0 z-20 flex min-h-[var(--header-height)] items-center justify-between border-b border-[var(--color-border)] bg-white px-4 py-3 sm:px-6 lg:px-8">
         <div className="min-w-0">
@@ -968,7 +1138,6 @@ useEffect(() => {
       </header>
 
       <main className="mx-auto w-full max-w-[1440px] space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-8">
-
         {/* PAGE HEADING */}
         <section>
           <h2 className="text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
@@ -979,7 +1148,8 @@ useEffect(() => {
             Select a route, track subscriber visits, and manage collected payments.
           </p>
         </section>
-                {/* API LOADING / ERROR */}
+
+        {/* API LOADING / ERROR */}
         {isLoading && (
           <div
             role="status"
@@ -1010,7 +1180,6 @@ useEffect(() => {
 
         {/* GLOBAL SUMMARY */}
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 sm:gap-4">
-
           <Card className="collector-stat-card">
             <CardContent>
               <div className="flex items-start justify-between gap-3">
@@ -1018,9 +1187,11 @@ useEffect(() => {
                   <p className="text-sm text-[var(--color-text-secondary)]">
                     Total Outstanding
                   </p>
+
                   <p className="mt-2 text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
                     {formatMoney(totalOutstanding)}
                   </p>
+
                   <p className="mt-2 text-xs text-[var(--color-text-muted)]">
                     Remaining across all routes
                   </p>
@@ -1040,11 +1211,13 @@ useEffect(() => {
                   <p className="text-sm text-[var(--color-text-secondary)]">
                     Total Collected
                   </p>
+
                   <p className="mt-2 text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
                     {isPaymentsLoading || paymentsLoadError
-  ? "—"
-  : formatMoney(totalCollected)}
+                      ? "—"
+                      : formatMoney(totalCollected)}
                   </p>
+
                   <p className="mt-2 text-xs text-[var(--color-text-muted)]">
                     Recorded payments
                   </p>
@@ -1064,11 +1237,13 @@ useEffect(() => {
                   <p className="text-sm text-[var(--color-text-secondary)]">
                     Collected Today
                   </p>
+
                   <p className="mt-2 text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
                     {isPaymentsLoading || paymentsLoadError
-  ? "—"
-  : formatMoney(collectedToday)}
+                      ? "—"
+                      : formatMoney(collectedToday)}
                   </p>
+
                   <p className="mt-2 text-xs text-[var(--color-text-muted)]">
                     Payments recorded today
                   </p>
@@ -1089,6 +1264,7 @@ useEffect(() => {
               <h3 className="text-lg font-semibold text-[var(--color-text)]">
                 My Collection Routes
               </h3>
+
               <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
                 Select a route to view its subscribers and collection progress.
               </p>
@@ -1103,7 +1279,8 @@ useEffect(() => {
             {routes.map((route) => {
               const active = selectedRouteId === route.id;
 
-              const routeSubscriberCount = route.subscriberIds.length;
+              const routeSubscriberCount =
+                route.subscriberIds.length;
 
               const routeVisitCount = route.subscriberIds.filter(
                 (id) => visitStatuses[id] === "VISITED"
@@ -1124,6 +1301,7 @@ useEffect(() => {
                   type="button"
                   onClick={() => handleRouteChange(route.id)}
                   aria-pressed={active}
+                  disabled={hasPendingPayment}
                   className={`collector-route-card ${
                     active ? "collector-route-card--active" : ""
                   }`}
@@ -1157,6 +1335,7 @@ useEffect(() => {
                       <p className="text-xs text-[var(--color-text-secondary)]">
                         Subscribers
                       </p>
+
                       <p className="mt-1 text-lg font-bold text-[var(--color-text)]">
                         {routeSubscriberCount}
                       </p>
@@ -1166,6 +1345,7 @@ useEffect(() => {
                       <p className="text-xs text-[var(--color-text-secondary)]">
                         Visited
                       </p>
+
                       <p className="mt-1 text-lg font-bold text-[var(--color-teal)]">
                         {routeVisitCount}/{routeSubscriberCount}
                       </p>
@@ -1175,6 +1355,7 @@ useEffect(() => {
                       <p className="text-xs text-[var(--color-text-secondary)]">
                         Outstanding
                       </p>
+
                       <p className="mt-1 text-sm font-bold text-[var(--color-warning)]">
                         {formatMoney(routeOutstanding)}
                       </p>
@@ -1194,9 +1375,11 @@ useEffect(() => {
                 <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-teal)]">
                   Selected route
                 </p>
+
                 <h3 className="mt-1 text-xl font-bold text-[var(--color-text)]">
                   {selectedRoute.name}
                 </h3>
+
                 <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
                   Subscribers with available bills
                 </p>
@@ -1207,17 +1390,21 @@ useEffect(() => {
               </span>
             </div>
 
-            {/* Route statistics */}
+            {/* ROUTE STATISTICS */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-
               <Card>
                 <CardContent>
                   <div className="flex items-center gap-2">
-                    <UserCheck size={17} className="text-[var(--color-success)]" />
+                    <UserCheck
+                      size={17}
+                      className="text-[var(--color-success)]"
+                    />
+
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       Visited
                     </p>
                   </div>
+
                   <p className="mt-3 text-2xl font-bold text-[var(--color-success)]">
                     {visitedCount}
                   </p>
@@ -1227,11 +1414,16 @@ useEffect(() => {
               <Card>
                 <CardContent>
                   <div className="flex items-center gap-2">
-                    <UserX size={17} className="text-[var(--color-warning)]" />
+                    <UserX
+                      size={17}
+                      className="text-[var(--color-warning)]"
+                    />
+
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       Not visited
                     </p>
                   </div>
+
                   <p className="mt-3 text-2xl font-bold text-[var(--color-warning)]">
                     {notVisitedCount}
                   </p>
@@ -1241,11 +1433,16 @@ useEffect(() => {
               <Card>
                 <CardContent>
                   <div className="flex items-center gap-2">
-                    <Wallet size={17} className="text-[var(--color-danger)]" />
+                    <Wallet
+                      size={17}
+                      className="text-[var(--color-danger)]"
+                    />
+
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       Outstanding
                     </p>
                   </div>
+
                   <p className="mt-3 text-2xl font-bold text-[var(--color-text)]">
                     {formatMoney(routeOutstanding)}
                   </p>
@@ -1253,7 +1450,7 @@ useEffect(() => {
               </Card>
             </div>
 
-            {/* Route collection progress */}
+            {/* ROUTE COLLECTION PROGRESS */}
             <Card>
               <CardContent>
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1261,6 +1458,7 @@ useEffect(() => {
                     <p className="text-sm font-semibold text-[var(--color-text)]">
                       Route Collection Progress
                     </p>
+
                     <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
                       Collected amount compared with total billed amount
                     </p>
@@ -1283,6 +1481,7 @@ useEffect(() => {
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       Total billed
                     </p>
+
                     <p className="mt-1 font-semibold text-[var(--color-text)]">
                       {formatMoney(routeBilled)}
                     </p>
@@ -1292,6 +1491,7 @@ useEffect(() => {
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       Collected
                     </p>
+
                     <p className="mt-1 font-semibold text-[var(--color-success)]">
                       {formatMoney(routeCollected)}
                     </p>
@@ -1301,6 +1501,7 @@ useEffect(() => {
                     <p className="text-xs text-[var(--color-text-secondary)]">
                       Remaining
                     </p>
+
                     <p className="mt-1 font-semibold text-[var(--color-warning)]">
                       {formatMoney(routeOutstanding)}
                     </p>
@@ -1313,7 +1514,6 @@ useEffect(() => {
 
         {/* MAIN WORKSPACE */}
         <section className="grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-[0.9fr_1.1fr] xl:gap-6">
-
           {/* SUBSCRIBERS IN SELECTED ROUTE */}
           <Card className="min-w-0 overflow-hidden">
             <CardHeader>
@@ -1357,7 +1557,9 @@ useEffect(() => {
                 <Button
                   type="button"
                   size="sm"
-                  variant={filter === "not-visited" ? "teal" : "secondary"}
+                  variant={
+                    filter === "not-visited" ? "teal" : "secondary"
+                  }
                   onClick={() => setFilter("not-visited")}
                 >
                   Not visited
@@ -1366,7 +1568,9 @@ useEffect(() => {
                 <Button
                   type="button"
                   size="sm"
-                  variant={filter === "outstanding" ? "teal" : "secondary"}
+                  variant={
+                    filter === "outstanding" ? "teal" : "secondary"
+                  }
                   onClick={() => setFilter("outstanding")}
                 >
                   Outstanding
@@ -1403,6 +1607,7 @@ useEffect(() => {
                           handleSubscriberChange(subscriber.id)
                         }
                         aria-pressed={active}
+                        disabled={hasPendingPayment}
                         className={`collector-subscriber-row ${
                           active
                             ? "collector-subscriber-row--active"
@@ -1410,7 +1615,10 @@ useEffect(() => {
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <Avatar name={subscriber.name} size="md" />
+                          <Avatar
+                            name={subscriber.name}
+                            size="md"
+                          />
 
                           <div className="min-w-0 text-left">
                             <p className="truncate text-sm font-semibold text-[var(--color-text)]">
@@ -1439,14 +1647,16 @@ useEffect(() => {
                                 status={
                                   collectionStatus === "COLLECTED"
                                     ? "PAID"
-                                    : collectionStatus === "PARTIALLY_COLLECTED"
+                                    : collectionStatus ===
+                                        "PARTIALLY_COLLECTED"
                                       ? "PARTIALLY_PAID"
                                       : "UNPAID"
                                 }
                                 label={
                                   collectionStatus === "COLLECTED"
                                     ? "Collected"
-                                    : collectionStatus === "PARTIALLY_COLLECTED"
+                                    : collectionStatus ===
+                                        "PARTIALLY_COLLECTED"
                                       ? "Partially collected"
                                       : "Not collected"
                                 }
@@ -1459,6 +1669,7 @@ useEffect(() => {
                           <p className="text-sm font-semibold text-[var(--color-text)]">
                             {formatMoney(totals.outstanding)}
                           </p>
+
                           <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                             Outstanding
                           </p>
@@ -1490,6 +1701,7 @@ useEffect(() => {
                         size={20}
                         className="text-[var(--color-primary)]"
                       />
+
                       <h3 className="font-semibold text-[var(--color-text)]">
                         Subscriber Account
                       </h3>
@@ -1512,8 +1724,6 @@ useEffect(() => {
                           {selectedSubscriber.id} · {selectedSubscriber.address}
                         </p>
 
-
-
                         <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                           {selectedSubscriber.amperage}A subscription
                         </p>
@@ -1521,8 +1731,11 @@ useEffect(() => {
 
                       <div className="collector-account-balance">
                         <span>Outstanding balance</span>
+
                         <strong>
-                          {formatMoney(selectedSubscriberTotals.outstanding)}
+                          {formatMoney(
+                            selectedSubscriberTotals.outstanding
+                          )}
                         </strong>
                       </div>
                     </div>
@@ -1543,22 +1756,29 @@ useEffect(() => {
                         type="button"
                         size="md"
                         variant={
-                          visitStatuses[selectedSubscriber.id] === "VISITED"
+                          visitStatuses[selectedSubscriber.id] ===
+                          "VISITED"
                             ? "secondary"
                             : "teal"
                         }
                         fullWidth
                         className="mt-3"
                         leftIcon={
-                          visitStatuses[selectedSubscriber.id] === "VISITED"
-                            ? <UserX size={17} />
-                            : <UserCheck size={17} />
+                          visitStatuses[selectedSubscriber.id] ===
+                          "VISITED" ? (
+                            <UserX size={17} />
+                          ) : (
+                            <UserCheck size={17} />
+                          )
                         }
                         onClick={() =>
-                          handleVisitStatusChange(selectedSubscriber.id)
+                          handleVisitStatusChange(
+                            selectedSubscriber.id
+                          )
                         }
                       >
-                        {visitStatuses[selectedSubscriber.id] === "VISITED"
+                        {visitStatuses[selectedSubscriber.id] ===
+                        "VISITED"
                           ? "Mark as not visited"
                           : "Mark as visited"}
                       </Button>
@@ -1572,7 +1792,9 @@ useEffect(() => {
                         </p>
 
                         <p className="mt-2 text-xl font-bold text-[var(--color-text)]">
-                          {formatMoney(selectedSubscriberTotals.billed)}
+                          {formatMoney(
+                            selectedSubscriberTotals.billed
+                          )}
                         </p>
                       </div>
 
@@ -1582,7 +1804,9 @@ useEffect(() => {
                         </p>
 
                         <p className="mt-2 text-xl font-bold text-[var(--color-success)]">
-                          {formatMoney(selectedSubscriberTotals.collected)}
+                          {formatMoney(
+                            selectedSubscriberTotals.collected
+                          )}
                         </p>
                       </div>
                     </div>
@@ -1598,6 +1822,7 @@ useEffect(() => {
                           size={20}
                           className="text-[var(--color-primary)]"
                         />
+
                         <h3 className="font-semibold text-[var(--color-text)]">
                           Subscriber Bills
                         </h3>
@@ -1620,63 +1845,68 @@ useEffect(() => {
                 </Card>
 
                 {/* RECORD PAYMENT */}
-
                 <PaymentForm
-  selectedBill={
-    selectedBill
-      ? {
-          id: selectedBill.id,
-          billingMonth: selectedBill.billingMonth,
-          totalAmount: selectedBill.totalAmount,
-          paidAmount: selectedBill.paidAmount,
-          currency: selectedBill.currency,
-        }
-      : null
-  }
-  selectedBillBalance={selectedBillBalance}
-  paymentAmount={paymentAmount}
-  notes={notes}
-  isSubmitting={isSubmitting}
-  paymentIsValid={paymentIsValid}
-  message={message}
-  messageType={messageType}
-  receiptNumber={receiptPayment?.receiptNumber}
-  onAmountChange={(value) => {
-    setPaymentAmount(value);
-    setMessage("");
-    setMessageType("");
-    setReceiptPayment(null);
-  }}
-  onNotesChange={setNotes}
-  onSubmit={handleRecordPayment}
-  formatMoney={formatMoney}
-/>
+                  selectedBill={
+                    selectedBill
+                      ? {
+                          id: selectedBill.id,
+                          billingMonth: selectedBill.billingMonth,
+                          totalAmount: selectedBill.totalAmount,
+                          paidAmount: selectedBill.paidAmount,
+                          currency: selectedBill.currency,
+                        }
+                      : null
+                  }
+                  selectedBillBalance={selectedBillBalance}
+                  paymentAmount={paymentAmount}
+                  notes={notes}
+                  isSubmitting={isSubmitting}
+                  paymentIsValid={paymentIsValid}
+                  message={message}
+                  messageType={messageType}
+                  receiptNumber={receiptPayment?.receiptNumber}
+                  onAmountChange={(value) => {
+                    if (pendingPaymentRef.current) return;
+
+                    setPaymentAmount(value);
+                    setMessage("");
+                    setMessageType("");
+                    setReceiptPayment(null);
+                  }}
+                  onNotesChange={(value) => {
+                    if (pendingPaymentRef.current) return;
+
+                    setNotes(value);
+                  }}
+                  onSubmit={handleRecordPayment}
+                  formatMoney={formatMoney}
+                />
 
                 {/* PAYMENT HISTORY */}
-               {/* PAYMENT HISTORY */}
-{isPaymentsLoading ? (
-  <div
-    role="status"
-    aria-live="polite"
-    className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-text-secondary)]"
-  >
-    Loading payment history...
-  </div>
-) : paymentsLoadError ? (
-  <div
-    role="alert"
-    className="rounded-xl border border-[var(--color-danger)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]"
-  >
-    Unable to load payment history: {paymentsLoadError}
-  </div>
-) : (
-  <PaymentHistory
-    payments={subscriberPayments}
-    formatMoney={formatMoney}
-    formatDate={formatDate}
-    onViewReceipt={handleViewReceipt}
-  />
-)}
+                {isPaymentsLoading ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-text-secondary)]"
+                  >
+                    Loading payment history...
+                  </div>
+                ) : paymentsLoadError ? (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[var(--color-danger)] bg-[var(--color-surface)] p-4 text-sm text-[var(--color-danger)]"
+                  >
+                    Unable to load payment history:{" "}
+                    {paymentsLoadError}
+                  </div>
+                ) : (
+                  <PaymentHistory
+                    payments={subscriberPayments}
+                    formatMoney={formatMoney}
+                    formatDate={formatDate}
+                    onViewReceipt={handleViewReceipt}
+                  />
+                )}
               </>
             ) : (
               <Card>
