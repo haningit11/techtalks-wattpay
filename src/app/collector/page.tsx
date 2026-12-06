@@ -1146,7 +1146,7 @@ export default function CollectorPage() {
   return (
     <div className="collector-page min-h-screen w-full overflow-x-hidden">
       {/* HEADER */}
-      <header className="sticky top-0 z-20 flex min-h-[var(--header-height)] items-center justify-between border-b border-[var(--color-border)] bg-white px-4 py-3 sm:px-6 lg:px-8">
+   <header className="collector-header sticky top-0 z-20 flex items-center justify-between border-b border-[var(--color-border)] bg-white px-4 sm:px-6 lg:px-8">
         <div className="min-w-0">
           <h1 className="truncate text-base font-semibold text-[var(--color-text)] sm:text-lg">
             Payment Collector Workspace
@@ -1167,9 +1167,9 @@ export default function CollectorPage() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1440px] space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-8">
+     <main className="collector-main mx-auto w-full max-w-[1440px] p-4 sm:p-6 lg:p-8">
         {/* PAGE HEADING */}
-        <section>
+          <section className="collector-page-intro">
           <h2 className="text-2xl font-bold text-[var(--color-text)] sm:text-3xl">
             Payment Collection
           </h2>
@@ -1216,7 +1216,7 @@ export default function CollectorPage() {
         )}
 
         {/* GLOBAL SUMMARY */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 sm:gap-4">
+        <section className="collector-global-summary grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 sm:gap-4">
           <Card className="collector-stat-card">
             <CardContent>
               <div className="flex items-start justify-between gap-3">
@@ -1295,7 +1295,7 @@ export default function CollectorPage() {
         </section>
 
         {/* ROUTE SELECTION */}
-        <section className="space-y-4">
+          <section className="collector-route-selection space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-lg font-semibold text-[var(--color-text)]">
@@ -1406,7 +1406,7 @@ export default function CollectorPage() {
 
         {/* SELECTED ROUTE OVERVIEW */}
         {selectedRoute && (
-          <section className="space-y-4">
+          <section className="collector-route-overview space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-teal)]">
@@ -1550,7 +1550,7 @@ export default function CollectorPage() {
         )}
 
         {/* MAIN WORKSPACE */}
-        <section className="grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-[0.9fr_1.1fr] xl:gap-6">
+        <section className="collector-workspace grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-[380px_minmax(0,1fr)] xl:gap-6">
           {/* SUBSCRIBERS IN SELECTED ROUTE */}
           <Card className="min-w-0 overflow-hidden">
             <CardHeader>
