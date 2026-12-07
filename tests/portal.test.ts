@@ -23,9 +23,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mockFetch(data: unknown, ok = true) {
+function mockFetch(data: unknown, ok = true, status = ok ? 200 : 500) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok,
+    status,
     json: vi.fn().mockResolvedValue(data),
   });
 
@@ -142,6 +143,61 @@ describe("Subscriber bill history", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("Unable to access bills.")).toBeTruthy();
   });
+  it("shows an expired-session message and sign-in link for 401", async () => {
+    mockFetch(
+      {
+        success: false,
+        error: {
+          code: "UNAUTHORIZED",
+          message: "Unauthorized",
+        },
+      },
+      false,
+      401
+    );
+
+    render(createElement(SubscriberBillHistory));
+
+    expect(
+      await screen.findByText(
+        "Your session has expired. Please sign in again."
+      )
+    ).toBeTruthy();
+
+    expect(
+      screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")
+    ).toBe("/login");
+
+    expect(
+      screen.queryByRole("button", { name: "Try again" })
+    ).toBeNull();
+  });
+
+  it("shows a forbidden message without a retry button for 403", async () => {
+    mockFetch(
+      {
+        success: false,
+        error: {
+          code: "FORBIDDEN",
+          message: "Forbidden",
+        },
+      },
+      false,
+      403
+    );
+
+    render(createElement(SubscriberBillHistory));
+
+    expect(
+      await screen.findByText(
+        "You don't have permission to view these bills."
+      )
+    ).toBeTruthy();
+
+    expect(
+      screen.queryByRole("button", { name: "Try again" })
+    ).toBeNull();
+  });
 
   it("handles invalid responses", async () => {
     mockFetch({ success: true, data: null });
@@ -221,6 +277,61 @@ describe("Subscriber payment history", () => {
 
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("Unable to access payments.")).toBeTruthy();
+  });
+  it("shows an expired-session message and sign-in link for 401", async () => {
+    mockFetch(
+      {
+        success: false,
+        error: {
+          code: "UNAUTHORIZED",
+          message: "Unauthorized",
+        },
+      },
+      false,
+      401
+    );
+
+    render(createElement(SubscriberPaymentHistory));
+
+    expect(
+      await screen.findByText(
+        "Your session has expired. Please sign in again."
+      )
+    ).toBeTruthy();
+
+    expect(
+      screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")
+    ).toBe("/login");
+
+    expect(
+      screen.queryByRole("button", { name: "Try again" })
+    ).toBeNull();
+  });
+
+  it("shows a forbidden message without a retry button for 403", async () => {
+    mockFetch(
+      {
+        success: false,
+        error: {
+          code: "FORBIDDEN",
+          message: "Forbidden",
+        },
+      },
+      false,
+      403
+    );
+
+    render(createElement(SubscriberPaymentHistory));
+
+    expect(
+      await screen.findByText(
+        "You don't have permission to view these payments."
+      )
+    ).toBeTruthy();
+
+    expect(
+      screen.queryByRole("button", { name: "Try again" })
+    ).toBeNull();
   });
 
   it("handles invalid responses", async () => {
