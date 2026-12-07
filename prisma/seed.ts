@@ -181,6 +181,7 @@ async function main() {
   if (withDemoHistory) {
     await assertSameLiveDatabase(); // both clients really in the same database
     await assertOnlyDemoUsers(); // checked BEFORE writing anything
+    await assertOnlyDemoReadingsToBill(); // nothing else would be billed by the seed
 
     // Safe to run twice: the demo data counts as "already there" only when EVERY
     // expected piece exists (accounts, subscribers, bills and payments).
@@ -843,9 +844,17 @@ async function seedDemoHistory(): Promise<void> {
   for (const tariff of DEMO_TARIFFS) {
     const existing = await prisma.tariff.findFirst({
       where: { billingMonth: monthDate(tariff.month), amperage: tariff.amperage },
-      select: { id: true },
+      select: { id: true, isActive: true },
     });
-    if (existing) continue;
+    if (existing) {
+      if (!existing.isActive) {
+        throw new Error(
+          `Stopped: the ${tariff.amperage}A tariff for ${tariff.label} already exists but is inactive, ` +
+            "so billing would skip it. Activate it in the app or reset the demo branch.",
+        );
+      }
+      continue;
+    }
 
     await prisma.tariff.create({
       data: {
@@ -861,6 +870,8 @@ async function seedDemoHistory(): Promise<void> {
       },
     });
   }
+
+  await assertActiveHistoryTariffs(); // includes the November tariffs from the first part
 
   // ---- 5. Subscribers, subscriptions and readings ----
   const demoSubscribers = buildDemoSubscribers();
@@ -1034,12 +1045,23 @@ async function seedDemoHistory(): Promise<void> {
   for (let h = 0; h < HISTORY_MONTHS.length; h++) {
     const month = HISTORY_MONTHS[h];
 
-    await assertCoreScenarioUntouched(month);
+    await assertOnlyDemoReadingsToBill(); // checked again right before billing
 
     const summary = await generateMonthlyBills(month, ids.demoOperator);
     console.log(
       `Bills ${month}: ${summary.created.length} created, ${summary.alreadyBilled.length} already billed, ${summary.skipped.length} skipped ${describeSkips(summary.skipped)}`,
     );
+
+    // The expected demo bills must really exist before we go on
+    const demoBillCount = await prisma.bill.count({
+      where: { billingMonth: monthDate(month), subscriptionId: { in: demoSubscriptionIds } },
+    });
+    if (demoBillCount !== expectedDemoBills(month)) {
+      throw new Error(
+        `Expected ${expectedDemoBills(month)} demo bills for ${month} but found ${demoBillCount}. ` +
+          "Check the skipped reasons above. Running the seed again finishes the missing parts.",
+      );
+    }
 
     const bills = await prisma.bill.findMany({
       where: { billingMonth: monthDate(month), subscriptionId: { in: demoSubscriptionIds } },
@@ -1084,29 +1106,60 @@ async function seedDemoHistory(): Promise<void> {
   await runReconciliation();
 }
 
-// Hanin's S1-S5 demo scenario must not change. The billing service bills EVERY accepted
-// reading of the month, so if S1-S5 have accepted readings that are not billed yet,
-// stop instead of billing them.
-async function assertCoreScenarioUntouched(month: string): Promise<void> {
-  const coreReadings = await prisma.meterReading.findMany({
-    where: {
-      billingMonth: monthDate(month),
-      subscriptionId: { in: ids.subscriptions },
-      status: { in: ["ACCEPTED", "RESOLVED"] },
-    },
-    select: { id: true },
-  });
-  if (coreReadings.length === 0) return;
+// generateMonthlyBills bills EVERY accepted/resolved reading of a month, not only the
+// demo subscribers. So before billing, make sure no OTHER subscription (S1-S5 or anything
+// created in the app) has a billable reading that is not billed yet in the history months.
+// If one exists, stop instead of billing it. Read-only.
+async function assertOnlyDemoReadingsToBill(): Promise<void> {
+  const demoSubscriptionIds = buildDemoSubscribers().map((sub) => sub.subscriptionId);
 
-  const billed = await prisma.bill.count({
-    where: { meterReadingId: { in: coreReadings.map((reading) => reading.id) } },
-  });
+  for (const month of HISTORY_MONTHS) {
+    const otherReadings = await prisma.meterReading.findMany({
+      where: {
+        billingMonth: monthDate(month),
+        status: { in: ["ACCEPTED", "RESOLVED"] },
+        subscriptionId: { notIn: demoSubscriptionIds },
+      },
+      select: { id: true },
+    });
+    if (otherReadings.length === 0) continue;
 
-  if (billed < coreReadings.length) {
-    throw new Error(
-      `Stopped before billing ${month}: S1-S5 have accepted readings that are not billed yet. ` +
-        "The demo seed must not change the S1-S5 demo scenario.",
-    );
+    const billed = await prisma.bill.count({
+      where: { meterReadingId: { in: otherReadings.map((reading) => reading.id) } },
+    });
+
+    if (billed < otherReadings.length) {
+      throw new Error(
+        `Stopped before billing ${month}: ${otherReadings.length - billed} accepted reading(s) of ` +
+          "subscriptions that are not demo subscribers (for example S1-S5) are not billed yet. " +
+          "The demo seed only bills its own demo subscribers, so nothing was billed.",
+      );
+    }
+  }
+}
+
+// How many bills a finished run must have for the demo subscribers in one history month
+function expectedDemoBills(month: string): number {
+  return buildDemoSubscribers().filter(
+    (sub) => !sub.joinedInDecember && !(sub.ended && monthDate(month) > SUBSCRIPTION_END),
+  ).length;
+}
+
+// Billing only uses ACTIVE tariffs: every history month needs an active 5A and 10A tariff
+async function assertActiveHistoryTariffs(): Promise<void> {
+  for (const month of HISTORY_MONTHS) {
+    for (const amperage of ["5.00", "10.00"]) {
+      const active = await prisma.tariff.findFirst({
+        where: { billingMonth: monthDate(month), amperage, isActive: true },
+        select: { id: true },
+      });
+      if (!active) {
+        throw new Error(
+          `Stopped before billing: there is no ACTIVE ${amperage}A tariff for ${month}, ` +
+            "so those bills would be skipped. Activate it in the app or reset the demo branch.",
+        );
+      }
+    }
   }
 }
 
@@ -1213,6 +1266,7 @@ async function runReconciliation(): Promise<void> {
   const operator = { id: ids.operator, role: "OPERATOR" as Role };
   const mismatches: string[] = [];
   let tariffChangedLater = 0;
+  const demoSubscriptionIds = buildDemoSubscribers().map((sub) => sub.subscriptionId);
 
   // Every payment must have its own receipt number
   const receipts = await prisma.payment.findMany({ select: { receiptNumber: true } });
@@ -1248,6 +1302,16 @@ async function runReconciliation(): Promise<void> {
         payments: { select: { amount: true, currency: true } },
       },
     });
+
+    // The expected demo bills must exist (otherwise "0 mismatches" would mean nothing)
+    if (HISTORY_MONTHS.includes(month)) {
+      const demoBillCount = await prisma.bill.count({
+        where: { billingMonth: range, subscriptionId: { in: demoSubscriptionIds } },
+      });
+      if (demoBillCount !== expectedDemoBills(month)) {
+        mismatches.push(`${month}: expected ${expectedDemoBills(month)} demo bills, found ${demoBillCount}`);
+      }
+    }
 
     const counts = { total: bills.length, UNPAID: 0, PARTIALLY_PAID: 0, PAID: 0 };
     const billed: MoneyByCurrency = new Map();
