@@ -1,3 +1,34 @@
+/*
+ * WattPay seed (owner: Aya). Run: npx prisma db seed
+ *
+ * NORMAL RUN (any development database)
+ *   Creates the Sprint 1 accounts, S1-S5, Routes A and B and the November tariffs.
+ *   Needs SEED_DEMO_PASSWORD in .env. No bills or payments are created.
+ *
+ * DEMO RUN (only the demo Neon branch used by the Vercel production deployment)
+ *   Also adds the demo accounts, Route C, 55 more subscribers (60 in total),
+ *   Sep/Oct/Nov history through the real billing and payment services, December
+ *   readings, and ends with the reconciliation check.
+ *   Needs in .env (values are never committed):
+ *     ALLOW_DEMO_SEED=true
+ *     DEMO_DATABASE_HOST=<the ep-... address of the demo branch>
+ *     DEMO_PASSWORD=<at least 12 characters>
+ *     DATABASE_URL and DIRECT_URL both pointing to the demo branch
+ *   Safety: it refuses to run if a link points elsewhere, or if any user's email
+ *   is not @wattpay.local or @wattpay.test. All checks run before any write.
+ *
+ * RE-SEED STEPS (fresh demo database)
+ *   1. Neon: reset the demo branch from its parent (an empty, migrated branch).
+ *   2. npx prisma migrate status   -> "Database schema is up to date"
+ *   3. npx prisma db seed
+ *   4. Expected output ends with:
+ *        "WattPay demo history completed!"
+ *        "Reconciliation: 0 mismatches. The dashboard matches the bills and payments."
+ *   Running it again on an already seeded database changes nothing: it prints
+ *   "Demo data already exists, so nothing was changed." and the reconciliation.
+ *   Never run prisma migrate reset or prisma db push on this database.
+ */
+
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -7,7 +38,7 @@ import { Prisma, PrismaClient } from "../src/generated/prisma/client";
 // demo bills and payments go through the same code the website uses.
 import { prisma as appPrisma } from "../src/lib/prisma";
 import { generateMonthlyBills } from "../src/server/services/billing.service";
-import { PaymentConflictError, recordPayment } from "../src/server/services/payment.service";
+import { recordPayment } from "../src/server/services/payment.service";
 import type { SessionUser } from "../src/server/auth/guards";
 import type { Role } from "../src/server/auth/permissions";
 import { getDashboard } from "../src/server/services/dashboard.service";
@@ -104,9 +135,16 @@ const ids = {
   // ---- Demo history (task 2.1) ----
   buildingC: "10000000-0000-4000-8000-000000000003",
   routeC: "20000000-0000-4000-8000-000000000003",
-  assignmentsC: [
-    "70000000-0000-4000-8000-000000000005",
-    "70000000-0000-4000-8000-000000000006",
+  demoOperator: "01000000-0000-4000-8000-000000000001",
+  demoReader: "01000000-0000-4000-8000-000000000002",
+  demoCollector: "01000000-0000-4000-8000-000000000003",
+  demoSubscriber: "01000000-0000-4000-8000-000000000004",
+  demoAssignments: [
+    "71000000-0000-4000-8000-000000000001",
+    "71000000-0000-4000-8000-000000000002",
+    "71000000-0000-4000-8000-000000000003",
+    "71000000-0000-4000-8000-000000000004",
+    "71000000-0000-4000-8000-000000000005",
   ],
 };
 
@@ -525,35 +563,66 @@ function assertDemoDatabaseUrls(): void {
       );
     }
   }
+
+  getDemoAccountPassword(); // fail early if DEMO_PASSWORD is missing
 }
 
 // Check 3: a database with real people in it is never touched.
-// Every demo account uses an @wattpay.local email, so those are allowed.
+// Sprint 1 accounts use @wattpay.local and the demo accounts use @wattpay.test.
 async function assertOnlyDemoUsers(): Promise<void> {
   const otherUsers = await prisma.user.count({
-    where: { NOT: { email: { endsWith: "@wattpay.local" } } },
+    where: {
+      NOT: {
+        OR: [{ email: { endsWith: "@wattpay.local" } }, { email: { endsWith: "@wattpay.test" } }],
+      },
+    },
   });
 
   if (otherUsers > 0) {
     throw new Error(
-      `Refusing to seed demo history: this database has ${otherUsers} user(s) without an @wattpay.local email, so it may contain real data.`,
+      `Refusing to seed demo history: this database has ${otherUsers} user(s) without a @wattpay.local or @wattpay.test email, so it may contain real data.`,
     );
   }
+}
+
+// The four demo accounts (guide section 12) use their own password, never committed.
+function getDemoAccountPassword(): string {
+  const password = process.env.DEMO_PASSWORD;
+  if (!password || password.length < 12) {
+    throw new Error("DEMO_PASSWORD must contain at least 12 characters.");
+  }
+  return password;
 }
 
 // ================================================
 // DEMO HISTORY: SETTINGS
 // ================================================
 
-const DEMO_SUBSCRIBER_COUNT = 55; // + S1-S5 = 60 subscribers
+const DEMO_SUBSCRIBER_COUNT = 55; // + S1-S5 = 60 subscribers. Stretch goal: about 300.
 const BASELINE_MONTH = "2026-08-01"; // starting meter values, never billed
 const HISTORY_MONTHS = ["2026-09-01", "2026-10-01", "2026-11-01"]; // billed + paid
-const CURRENT_MONTH = "2026-12-01"; // some readings only, billed live in the demo
+const CURRENT_MONTH = "2026-12-01"; // readings only, billed live in the demo
 const READING_MONTHS = [BASELINE_MONTH, ...HISTORY_MONTHS, CURRENT_MONTH];
 const SUBSCRIPTION_END = new Date("2026-10-31T00:00:00.000Z");
+const DEMO_PORTAL_SUBSCRIBER_INDEX = 4; // the subscriber linked to demo.subscriber
 
-// The real payment service needs a signed-in collector, so we use the demo one.
-const demoCollector: SessionUser = {
+// Demo accounts (guide section 12)
+const demoAccounts = [
+  { id: ids.demoOperator, fullName: "Demo Operator", email: "demo.operator@wattpay.test", role: "OPERATOR" as const },
+  { id: ids.demoReader, fullName: "Demo Meter Reader", email: "demo.reader@wattpay.test", role: "METER_READER" as const },
+  { id: ids.demoCollector, fullName: "Demo Collector", email: "demo.collector@wattpay.test", role: "PAYMENT_COLLECTOR" as const },
+  { id: ids.demoSubscriber, fullName: "Demo Subscriber", email: "demo.subscriber@wattpay.test", role: "SUBSCRIBER" as const },
+];
+
+// The real payment service needs a signed-in collector assigned to the bill's route.
+// demo.collector has Routes A and C only (so route scope is visible in the demo);
+// Route B bills are paid by the Sprint 1 collector, who already has Routes A and B.
+const demoCollectorUser: SessionUser = {
+  id: ids.demoCollector,
+  role: "PAYMENT_COLLECTOR",
+  fullName: "Demo Collector",
+};
+const sprint1CollectorUser: SessionUser = {
   id: ids.collector,
   role: "PAYMENT_COLLECTOR",
   fullName: "WattPay Demo Collector",
@@ -563,6 +632,7 @@ const FIRST_NAMES = ["Ali", "Maya", "Hassan", "Rana", "Karim", "Nour", "Omar", "
 const LAST_NAMES = ["Haddad", "Khoury", "Saleh", "Mansour", "Nassar", "Farah", "Aoun", "Chahine", "Daher", "Jaber", "Rahal"];
 
 // New tariffs (November already exists above and is NOT changed).
+// The rate changes every month, so bills of different months show different rates.
 const DEMO_TARIFFS = [
   { id: "61000000-0000-4000-8000-000000000001", month: "2026-09-01", label: "September 2026", amperage: "5.00", rate: "0.4200", fee: "10.00" },
   { id: "61000000-0000-4000-8000-000000000002", month: "2026-09-01", label: "September 2026", amperage: "10.00", rate: "0.4800", fee: "15.00" },
@@ -580,7 +650,7 @@ function monthDate(month: string): Date {
   return new Date(`${month}T00:00:00.000Z`);
 }
 
-// Fixed IDs, so running the seed again never creates copies.
+// Fixed IDs, so the data is the same every time and easy to recognise.
 function demoId(prefix: string, n: number): string {
   return `${prefix}-0000-4000-8000-${String(n).padStart(12, "0")}`;
 }
@@ -600,6 +670,7 @@ type DemoSubscriber = {
   buildingName: string;
   routeId: string;
   ended: boolean; // ENDED after October: billed for Sep + Oct only
+  joinedInDecember: boolean; // new subscriber with no bill yet (empty states)
 };
 
 // Subscribers take turns between the 3 routes (A, B, C, A, B, C...),
@@ -624,6 +695,7 @@ function buildDemoSubscribers(): DemoSubscriber[] {
       phone: `+9617101${String(i + 1).padStart(4, "0")}`,
       amperage: i % 3 === 0 ? "10.00" : "5.00",
       ended: i % 25 === 12, // about 1 in 25 subscriptions ended after October
+      joinedInDecember: i % 25 === 20, // about 1 in 25 joined this month
       ...onRoute,
     });
   }
@@ -639,18 +711,22 @@ function monthlyConsumption(subscriberIndex: number, monthIndex: number, amperag
   return new Prisma.Decimal(`${base + spread}.${tenths}`);
 }
 
-type PaymentPlan = "FULL" | "SPLIT" | "PARTIAL" | "UNPAID";
+// FULL = one payment for everything; SPLIT = two payments that complete the bill;
+// PARTIAL = one partial payment; TWO_PARTIALS = two partial payments, still not complete.
+type PaymentPlan = "FULL" | "SPLIT" | "PARTIAL" | "TWO_PARTIALS" | "UNPAID";
 
 // Older months are mostly paid; November (most recent) has the most unpaid bills.
 function paymentPlan(subscriberIndex: number, historyIndex: number): PaymentPlan {
   const slot = (subscriberIndex * 7 + historyIndex * 3) % 10;
   if (historyIndex === 0) return slot < 7 ? "FULL" : slot === 7 ? "SPLIT" : slot === 8 ? "PARTIAL" : "UNPAID";
-  if (historyIndex === 1) return slot < 6 ? "FULL" : slot === 6 ? "SPLIT" : slot < 9 ? "PARTIAL" : "UNPAID";
-  return slot < 4 ? "FULL" : slot < 6 ? "PARTIAL" : "UNPAID";
+  if (historyIndex === 1) {
+    return slot < 6 ? "FULL" : slot === 6 ? "SPLIT" : slot === 7 ? "TWO_PARTIALS" : slot === 8 ? "PARTIAL" : "UNPAID";
+  }
+  return slot < 4 ? "FULL" : slot === 4 ? "TWO_PARTIALS" : slot === 5 ? "PARTIAL" : "UNPAID";
 }
 
 // The dashboard counts "collected" by paymentDate, so a bill is paid in its own
-// billing month (day 5-18, the second half of a split 7 days later).
+// billing month (day 5-18, the second payment 7 days later).
 // This way each month's dashboard shows its own collections, and nothing is in the future.
 function paymentDateFor(month: string, subscriberIndex: number, extraDays = 0): Date {
   const start = monthDate(month);
@@ -665,11 +741,17 @@ function paymentDateFor(month: string, subscriberIndex: number, extraDays = 0): 
 async function seedDemoHistory(): Promise<void> {
   console.log("\nSeeding demo history...");
 
-  // ---- 1. Third building, Route C, and its reader + collector ----
-  await prisma.building.upsert({
-    where: { id: ids.buildingC },
-    update: {},
-    create: {
+  // ---- 1. The four demo accounts (section 12) ----
+  const demoPasswordHash = await bcrypt.hash(getDemoAccountPassword(), 12);
+  for (const account of demoAccounts) {
+    await prisma.user.create({
+      data: { ...account, passwordHash: demoPasswordHash, isActive: true },
+    });
+  }
+
+  // ---- 2. Third building and Route C ----
+  await prisma.building.create({
+    data: {
       id: ids.buildingC,
       name: "Building Al-Salam",
       address: "Demo Address C - Lebanon",
@@ -677,10 +759,8 @@ async function seedDemoHistory(): Promise<void> {
     },
   });
 
-  await prisma.collectionRoute.upsert({
-    where: { id: ids.routeC },
-    update: {},
-    create: {
+  await prisma.collectionRoute.create({
+    data: {
       id: ids.routeC,
       name: "Route C",
       description: "Building Al-Salam demo route",
@@ -688,20 +768,21 @@ async function seedDemoHistory(): Promise<void> {
     },
   });
 
-  const routeCAssignments = [
-    { id: ids.assignmentsC[0], userId: ids.reader, routeId: ids.routeC },
-    { id: ids.assignmentsC[1], userId: ids.collector, routeId: ids.routeC },
+  // ---- 3. Route assignments ----
+  // demo.reader reads every route; demo.collector has A and C but NOT B (scope is visible).
+  // The Sprint 1 accounts keep exactly their Sprint 1 assignments.
+  const demoAssignments = [
+    { id: ids.demoAssignments[0], userId: ids.demoReader, routeId: ids.routeA },
+    { id: ids.demoAssignments[1], userId: ids.demoReader, routeId: ids.routeB },
+    { id: ids.demoAssignments[2], userId: ids.demoReader, routeId: ids.routeC },
+    { id: ids.demoAssignments[3], userId: ids.demoCollector, routeId: ids.routeA },
+    { id: ids.demoAssignments[4], userId: ids.demoCollector, routeId: ids.routeC },
   ];
-
-  for (const assignment of routeCAssignments) {
-    await prisma.userRouteAssignment.upsert({
-      where: { userId_routeId: { userId: assignment.userId, routeId: assignment.routeId } },
-      update: { isActive: true },
-      create: { ...assignment, isActive: true },
-    });
+  for (const assignment of demoAssignments) {
+    await prisma.userRouteAssignment.create({ data: { ...assignment, isActive: true } });
   }
 
-  // ---- 2. Tariffs for September, October and December ----
+  // ---- 4. Tariffs for September, October and December ----
   // If a tariff for that month + amperage already exists (e.g. made in the app), keep it.
   for (const tariff of DEMO_TARIFFS) {
     const existing = await prisma.tariff.findFirst({
@@ -720,50 +801,64 @@ async function seedDemoHistory(): Promise<void> {
         currency: "USD",
         amperage: tariff.amperage,
         isActive: true,
-        createdByUserId: ids.operator,
+        createdByUserId: ids.demoOperator,
       },
     });
   }
 
-  // ---- 3. 55 subscribers, their subscriptions and their readings ----
+  // ---- 5. Subscribers, subscriptions and readings ----
   const demoSubscribers = buildDemoSubscribers();
+  const counts = { accepted: 0, resolved: 0, flagged: 0, notReadYet: 0 };
 
   for (const sub of demoSubscribers) {
-    await prisma.subscriber.upsert({
-      where: { id: sub.subscriberId },
-      update: {},
-      create: {
+    await prisma.subscriber.create({
+      data: {
         id: sub.subscriberId,
         fullName: sub.fullName,
         phoneNumber: sub.phone,
         address: `Apartment ${1 + (sub.index % 6)}${String.fromCharCode(65 + (sub.index % 4))}, ${sub.buildingName}`,
         buildingId: sub.buildingId,
         routeId: sub.routeId,
-        userId: null,
+        userId: sub.index === DEMO_PORTAL_SUBSCRIBER_INDEX ? ids.demoSubscriber : null,
         isActive: !sub.ended,
       },
     });
 
-    await prisma.subscription.upsert({
-      where: { id: sub.subscriptionId },
-      update: {},
-      create: {
+    await prisma.subscription.create({
+      data: {
         id: sub.subscriptionId,
         subscriberId: sub.subscriberId,
         amperage: sub.amperage,
-        startDate: monthDate(BASELINE_MONTH),
+        startDate: monthDate(sub.joinedInDecember ? CURRENT_MONTH : BASELINE_MONTH),
         endDate: sub.ended ? SUBSCRIPTION_END : null,
         status: sub.ended ? "ENDED" : "ACTIVE",
       },
     });
 
-    // August: the starting value (BASELINE readings are never billed)
+    // Meter values only go up: each month adds that month's consumption.
     let meterValue = new Prisma.Decimal(1000 + sub.index * 137);
 
-    await prisma.meterReading.upsert({
-      where: { id: readingId(sub.index, 0) },
-      update: {},
-      create: {
+    // New subscriber: only a December starting value, so they have no bill yet.
+    if (sub.joinedInDecember) {
+      await prisma.meterReading.create({
+        data: {
+          id: readingId(sub.index, READING_MONTHS.length - 1),
+          subscriptionId: sub.subscriptionId,
+          billingMonth: monthDate(CURRENT_MONTH),
+          previousReadingValue: null,
+          submittedValue: meterValue,
+          approvedValue: meterValue,
+          consumptionKwh: null,
+          status: "BASELINE",
+          submittedByUserId: ids.demoReader,
+        },
+      });
+      continue;
+    }
+
+    // August: the starting value (BASELINE readings are never billed)
+    await prisma.meterReading.create({
+      data: {
         id: readingId(sub.index, 0),
         subscriptionId: sub.subscriptionId,
         billingMonth: monthDate(BASELINE_MONTH),
@@ -772,30 +867,33 @@ async function seedDemoHistory(): Promise<void> {
         approvedValue: meterValue,
         consumptionKwh: null,
         status: "BASELINE",
-        submittedByUserId: ids.reader,
+        submittedByUserId: ids.demoReader,
       },
     });
 
     // September to December
     for (let m = 1; m < READING_MONTHS.length; m++) {
       const month = READING_MONTHS[m];
-      const isCurrentMonth = month === CURRENT_MONTH;
 
       // Ended subscriptions stop after October
       if (sub.ended && monthDate(month) > SUBSCRIPTION_END) break;
 
       const consumption = monthlyConsumption(sub.index, m, sub.amperage);
+      const nextValue = meterValue.plus(consumption);
 
-      if (isCurrentMonth) {
-        // December: 7 in 10 read and accepted, 1 in 10 flagged, 2 in 10 not read yet
+      if (month === CURRENT_MONTH) {
+        // December: 6 in 10 accepted, 1 resolved, 1 flagged (unresolved), 2 not read yet
         const slot = sub.index % 10;
-        if (slot >= 8) continue;
+
+        if (slot >= 8) {
+          counts.notReadYet += 1;
+          continue;
+        }
 
         if (slot === 7) {
-          await prisma.meterReading.upsert({
-            where: { id: readingId(sub.index, m) },
-            update: {},
-            create: {
+          // Unresolved flag: excluded from billing until the Operator reviews it
+          await prisma.meterReading.create({
+            data: {
               id: readingId(sub.index, m),
               subscriptionId: sub.subscriptionId,
               billingMonth: monthDate(month),
@@ -805,19 +903,37 @@ async function seedDemoHistory(): Promise<void> {
               consumptionKwh: null,
               status: "FLAGGED",
               flagReason: "Consumption is much higher than usual. Please re-check the meter.",
-              submittedByUserId: ids.reader,
+              submittedByUserId: ids.demoReader,
             },
           });
+          counts.flagged += 1;
+          continue;
+        }
+
+        if (slot === 6) {
+          // Resolved flag: the typed value was too low, the Operator kept both values
+          await prisma.meterReading.create({
+            data: {
+              id: readingId(sub.index, m),
+              subscriptionId: sub.subscriptionId,
+              billingMonth: monthDate(month),
+              previousReadingValue: meterValue,
+              submittedValue: meterValue.minus(50),
+              approvedValue: nextValue,
+              consumptionKwh: consumption,
+              status: "RESOLVED",
+              flagReason: "Reading is lower than the previous reading.",
+              submittedByUserId: ids.demoReader,
+            },
+          });
+          counts.resolved += 1;
+          meterValue = nextValue;
           continue;
         }
       }
 
-      const nextValue = meterValue.plus(consumption);
-
-      await prisma.meterReading.upsert({
-        where: { id: readingId(sub.index, m) },
-        update: {},
-        create: {
+      await prisma.meterReading.create({
+        data: {
           id: readingId(sub.index, m),
           subscriptionId: sub.subscriptionId,
           billingMonth: monthDate(month),
@@ -826,27 +942,31 @@ async function seedDemoHistory(): Promise<void> {
           approvedValue: nextValue,
           consumptionKwh: consumption,
           status: "ACCEPTED",
-          submittedByUserId: ids.reader,
+          submittedByUserId: ids.demoReader,
         },
       });
-
+      if (month === CURRENT_MONTH) counts.accepted += 1;
       meterValue = nextValue;
     }
   }
 
-  console.log(`Demo subscribers: ${demoSubscribers.length} (60 with S1-S5), Route C added`);
+  console.log(`Demo accounts: ${demoAccounts.length} (@wattpay.test)`);
+  console.log(`Demo subscribers: ${demoSubscribers.length} (60 with S1-S5) on Routes A, B and C`);
+  console.log(
+    `December readings: ${counts.accepted} accepted, ${counts.resolved} resolved, ${counts.flagged} flagged, ${counts.notReadYet} not read yet`,
+  );
 
-  // ---- 4. Bills (REAL billing service) and payments (REAL payment service) ----
-  const indexBySubscription = new Map(demoSubscribers.map((sub) => [sub.subscriptionId, sub.index]));
+  // ---- 6. Bills (REAL billing service) and payments (REAL payment service) ----
+  const subscriberByIdOfSubscription = new Map(demoSubscribers.map((sub) => [sub.subscriptionId, sub]));
   const demoSubscriptionIds = demoSubscribers.map((sub) => sub.subscriptionId);
-  const paymentCounts = { created: 0, replayed: 0, skipped: 0 };
+  let paymentsCreated = 0;
 
   for (let h = 0; h < HISTORY_MONTHS.length; h++) {
     const month = HISTORY_MONTHS[h];
 
     await assertCoreScenarioUntouched(month);
 
-    const summary = await generateMonthlyBills(month, ids.operator);
+    const summary = await generateMonthlyBills(month, ids.demoOperator);
     console.log(
       `Bills ${month}: ${summary.created.length} created, ${summary.alreadyBilled.length} already billed, ${summary.skipped.length} skipped ${describeSkips(summary.skipped)}`,
     );
@@ -857,38 +977,90 @@ async function seedDemoHistory(): Promise<void> {
     });
 
     for (const bill of bills) {
-      const subscriberIndex = indexBySubscription.get(bill.subscriptionId);
-      if (subscriberIndex === undefined) continue;
+      const sub = subscriberByIdOfSubscription.get(bill.subscriptionId);
+      if (!sub) continue;
 
-      const plan = paymentPlan(subscriberIndex, h);
+      const plan = paymentPlan(sub.index, h);
       if (plan === "UNPAID") continue;
 
+      const collector = sub.routeId === ids.routeB ? sprint1CollectorUser : demoCollectorUser;
       const total = new Prisma.Decimal(bill.totalAmount);
       const half = total.div(2).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN);
-      const firstAmount = plan === "FULL" ? total : half;
+      const third = total.div(3).toDecimalPlaces(2, Prisma.Decimal.ROUND_DOWN);
 
-      // Fixed idempotency keys: running the seed again replays instead of paying twice
-      countPayment(
-        paymentCounts,
-        await payBill(bill.id, firstAmount, `demo-seed-${bill.id}-1`, paymentDateFor(month, subscriberIndex)),
-      );
+      const amounts =
+        plan === "FULL" ? [total]
+        : plan === "SPLIT" ? [half, total.minus(half)]
+        : plan === "PARTIAL" ? [half]
+        : [third, third]; // TWO_PARTIALS
 
-      if (plan === "SPLIT") {
-        countPayment(
-          paymentCounts,
-          await payBill(bill.id, total.minus(half), `demo-seed-${bill.id}-2`, paymentDateFor(month, subscriberIndex, 7)),
+      for (let p = 0; p < amounts.length; p++) {
+        await payBill(
+          collector,
+          bill.id,
+          amounts[p],
+          `demo-seed-${bill.id}-${p + 1}`,
+          paymentDateFor(month, sub.index, p * 7),
         );
+        paymentsCreated += 1;
       }
     }
   }
 
-  console.log(
-    `Payments: ${paymentCounts.created} created, ${paymentCounts.replayed} already there, ${paymentCounts.skipped} skipped`,
-  );
+  console.log(`Payments: ${paymentsCreated} recorded with receipts`);
   console.log("December: readings only (no bills), ready to generate live in the demo.");
   console.log("\nWattPay demo history completed!");
 
   await runReconciliation();
+}
+
+// Hanin's S1-S5 demo scenario must not change. The billing service bills EVERY accepted
+// reading of the month, so if S1-S5 have accepted readings that are not billed yet,
+// stop instead of billing them.
+async function assertCoreScenarioUntouched(month: string): Promise<void> {
+  const coreReadings = await prisma.meterReading.findMany({
+    where: {
+      billingMonth: monthDate(month),
+      subscriptionId: { in: ids.subscriptions },
+      status: { in: ["ACCEPTED", "RESOLVED"] },
+    },
+    select: { id: true },
+  });
+  if (coreReadings.length === 0) return;
+
+  const billed = await prisma.bill.count({
+    where: { meterReadingId: { in: coreReadings.map((reading) => reading.id) } },
+  });
+
+  if (billed < coreReadings.length) {
+    throw new Error(
+      `Stopped before billing ${month}: S1-S5 have accepted readings that are not billed yet. ` +
+        "The demo seed must not change the S1-S5 demo scenario.",
+    );
+  }
+}
+
+async function payBill(
+  collector: SessionUser,
+  billId: string,
+  amount: Prisma.Decimal,
+  idempotencyKey: string,
+  paidAt: Date,
+): Promise<void> {
+  await recordPayment(
+    collector,
+    { billId, amount: amount.toFixed(2), idempotencyKey, notes: "Demo seed payment" },
+    { now: () => paidAt }, // gives the payment its date inside the billing month
+  );
+}
+
+function describeSkips(skipped: { reason: string }[]): string {
+  if (skipped.length === 0) return "";
+  const byReason = new Map<string, number>();
+  for (const item of skipped) {
+    byReason.set(item.reason, (byReason.get(item.reason) ?? 0) + 1);
+  }
+  return `(${[...byReason].map(([reason, count]) => `${reason}: ${count}`).join(", ")})`;
 }
 
 // ================================================
@@ -896,7 +1068,8 @@ async function seedDemoHistory(): Promise<void> {
 // ================================================
 // Recounts every bill and payment straight from the database and compares the
 // result with the REAL dashboard service. Read-only: it never changes data.
-// It also checks each bill on its own (status, money maths, original rate).
+// It also checks each bill on its own (balance, status, snapshots, money maths,
+// original rate) and that every receipt number is unique.
 
 type MoneyByCurrency = Map<string, Prisma.Decimal>;
 
@@ -924,6 +1097,15 @@ async function runReconciliation(): Promise<void> {
   const operator = { id: ids.operator, role: "OPERATOR" as Role };
   const mismatches: string[] = [];
 
+  // Every payment must have its own receipt number
+  const receipts = await prisma.payment.findMany({ select: { receiptNumber: true } });
+  const seenReceipts = new Set<string>();
+  for (const { receiptNumber } of receipts) {
+    if (!receiptNumber) mismatches.push("a payment has no receipt number");
+    else if (seenReceipts.has(receiptNumber)) mismatches.push(`receipt number ${receiptNumber} is used twice`);
+    else seenReceipts.add(receiptNumber);
+  }
+
   for (const month of [...HISTORY_MONTHS, CURRENT_MONTH]) {
     const start = monthDate(month);
     const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
@@ -937,6 +1119,9 @@ async function runReconciliation(): Promise<void> {
         status: true,
         currency: true,
         totalAmount: true,
+        amperageSnapshot: true,
+        previousReadingSnapshot: true,
+        currentReadingSnapshot: true,
         energyCharge: true,
         fixedFee: true,
         consumptionKwh: true,
@@ -961,14 +1146,23 @@ async function runReconciliation(): Promise<void> {
         if (payment.currency !== bill.currency) mismatches.push(`${label}: payment currency differs from bill currency`);
         paid = paid.plus(payment.amount);
       }
-      addMoney(outstanding, bill.currency, Prisma.Decimal.max(bill.totalAmount.minus(paid), 0));
+
+      // Outstanding = total - payments, and never below zero
+      const balance = bill.totalAmount.minus(paid);
+      if (balance.isNegative()) mismatches.push(`${label}: outstanding is below zero (paid more than the total)`);
+      addMoney(outstanding, bill.currency, Prisma.Decimal.max(balance, 0));
 
       // The status must match the money actually paid
       const expectedStatus = paid.isZero() ? "UNPAID" : paid.gte(bill.totalAmount) ? "PAID" : "PARTIALLY_PAID";
       if (bill.status !== expectedStatus) {
         mismatches.push(`${label}: status is ${bill.status} but payments say ${expectedStatus}`);
       }
-      if (paid.gt(bill.totalAmount)) mismatches.push(`${label}: paid more than its total`);
+
+      // Complete snapshots: amperage set, and current - previous = consumption
+      if (!bill.amperageSnapshot.gt(0)) mismatches.push(`${label}: amperage snapshot is missing`);
+      if (!bill.currentReadingSnapshot.minus(bill.previousReadingSnapshot).eq(bill.consumptionKwh)) {
+        mismatches.push(`${label}: reading snapshots do not match the consumption`);
+      }
 
       // The money maths must follow the tariff formula
       if (!bill.energyCharge.plus(bill.fixedFee).eq(bill.totalAmount)) {
@@ -998,7 +1192,7 @@ async function runReconciliation(): Promise<void> {
 
     const flagged = await prisma.meterReading.count({ where: { billingMonth: range, status: "FLAGGED" } });
 
-    // ---- 2. What the real dashboard service says ----
+    // ---- 2. What the real dashboard service says (read-only) ----
     const dashboard = await getDashboard(operator, start);
 
     // ---- 3. Compare ----
@@ -1036,71 +1230,6 @@ async function runReconciliation(): Promise<void> {
   console.error(`Reconciliation: ${mismatches.length} mismatch(es):`);
   for (const mismatch of mismatches) console.error(`  - ${mismatch}`);
   process.exitCode = 1;
-}
-
-// Hanin's S1-S5 demo scenario must not change. The billing service bills EVERY accepted
-// reading of the month, so if S1-S5 have accepted readings that are not billed yet,
-// stop instead of billing them.
-async function assertCoreScenarioUntouched(month: string): Promise<void> {
-  const coreReadings = await prisma.meterReading.findMany({
-    where: {
-      billingMonth: monthDate(month),
-      subscriptionId: { in: ids.subscriptions },
-      status: { in: ["ACCEPTED", "RESOLVED"] },
-    },
-    select: { id: true },
-  });
-  if (coreReadings.length === 0) return;
-
-  const billed = await prisma.bill.count({
-    where: { meterReadingId: { in: coreReadings.map((reading) => reading.id) } },
-  });
-
-  if (billed < coreReadings.length) {
-    throw new Error(
-      `Stopped before billing ${month}: S1-S5 have accepted readings that are not billed yet. ` +
-        "The demo seed must not change the S1-S5 demo scenario.",
-    );
-  }
-}
-
-async function payBill(
-  billId: string,
-  amount: Prisma.Decimal,
-  idempotencyKey: string,
-  paidAt: Date,
-): Promise<"created" | "replayed" | "skipped"> {
-  try {
-    const result = await recordPayment(
-      demoCollector,
-      { billId, amount: amount.toFixed(2), idempotencyKey, notes: "Demo seed payment" },
-      { now: () => paidAt }, // gives the payment its past date
-    );
-    return result.replayed ? "replayed" : "created";
-  } catch (error) {
-    // e.g. someone paid this bill by hand during practice: skip it, don't crash the seed
-    if (error instanceof PaymentConflictError) {
-      console.warn(`  Skipped payment ${idempotencyKey}: ${error.message}`);
-      return "skipped";
-    }
-    throw error;
-  }
-}
-
-function countPayment(
-  counts: { created: number; replayed: number; skipped: number },
-  outcome: "created" | "replayed" | "skipped",
-): void {
-  counts[outcome] += 1;
-}
-
-function describeSkips(skipped: { reason: string }[]): string {
-  if (skipped.length === 0) return "";
-  const byReason = new Map<string, number>();
-  for (const item of skipped) {
-    byReason.set(item.reason, (byReason.get(item.reason) ?? 0) + 1);
-  }
-  return `(${[...byReason].map(([reason, count]) => `${reason}: ${count}`).join(", ")})`;
 }
 
 // ================================================
