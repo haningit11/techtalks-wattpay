@@ -14,8 +14,10 @@
  *     DEMO_DATABASE_HOST=<the ep-... address of the demo branch>
  *     DEMO_PASSWORD=<at least 12 characters>
  *     DATABASE_URL and DIRECT_URL both pointing to the demo branch
- *   Safety: it refuses to run if a link points elsewhere, or if any user's email
- *   is not @wattpay.local or @wattpay.test. All checks run before any write.
+ *   Safety: it refuses to run if a link points to another host or database name,
+ *   if the seed and the app services are not connected to the same database, or if
+ *   any user's email is not @wattpay.local or @wattpay.test. All checks run before
+ *   any write. In demo mode, existing S1-S5 and Sprint 1 accounts are never updated.
  *
  * RE-SEED STEPS (fresh demo database)
  *   1. Neon: reset the demo branch from its parent (an empty, migrated branch).
@@ -177,6 +179,7 @@ async function main() {
   console.log("Seed database connection verified:", databaseCheck[0]);
 
   if (withDemoHistory) {
+    await assertSameLiveDatabase(); // both clients really in the same database
     await assertOnlyDemoUsers(); // checked BEFORE writing anything
 
     // Safe to run twice: the demo data counts as "already there" only when EVERY
@@ -193,6 +196,11 @@ async function main() {
       console.log("\nFound incomplete demo data from an earlier run that stopped. Finishing it now.");
     }
   }
+
+  // In demo mode, S1-S5 and the four original accounts are only CREATED if missing,
+  // never updated, so a retry after an interrupted run cannot change them.
+  // (Normal development runs keep the original Sprint 1 behaviour.)
+  const preserveCoreRecords = withDemoHistory;
 
   // ==============================================
   // 3. REUSE FOUR EXISTING DEMO ACCOUNTS
@@ -228,9 +236,8 @@ async function main() {
   for (const user of users) {
     await prisma.user.upsert({
       where: { id: user.id },
-      update: {
-        passwordHash,
-      },
+      // Demo mode never overwrites existing core records (create only if missing)
+      update: preserveCoreRecords ? {} : { passwordHash },
       create: {
         ...user,
         passwordHash,
@@ -326,9 +333,7 @@ async function main() {
           routeId: assignment.routeId,
         },
       },
-      update: {
-        isActive: true,
-      },
+      update: preserveCoreRecords ? {} : { isActive: true },
       create: {
         ...assignment,
         isActive: true,
@@ -403,15 +408,17 @@ async function main() {
 
     await prisma.subscriber.upsert({
       where: { id: subscriberId },
-      update: {
-        fullName: data.name,
-        phoneNumber: data.phone,
-        address: `Unit ${i + 1}, ${data.buildingId === ids.buildingA ? "Building Al-Nour" : "Building Al-Majd"}`,
-        buildingId: data.buildingId,
-        routeId: data.routeId,
-        userId,
-        isActive: data.active,
-      },
+      update: preserveCoreRecords
+        ? {}
+        : {
+            fullName: data.name,
+            phoneNumber: data.phone,
+            address: `Unit ${i + 1}, ${data.buildingId === ids.buildingA ? "Building Al-Nour" : "Building Al-Majd"}`,
+            buildingId: data.buildingId,
+            routeId: data.routeId,
+            userId,
+            isActive: data.active,
+          },
       create: {
         id: subscriberId,
         fullName: data.name,
@@ -426,11 +433,13 @@ async function main() {
 
     await prisma.subscription.upsert({
       where: { id: subscriptionId },
-      update: {
-        subscriberId,
-        amperage: data.amperage,
-        status: data.active ? "ACTIVE" : "INACTIVE",
-      },
+      update: preserveCoreRecords
+        ? {}
+        : {
+            subscriberId,
+            amperage: data.amperage,
+            status: data.active ? "ACTIVE" : "INACTIVE",
+          },
       create: {
         id: subscriptionId,
         subscriberId,
@@ -536,20 +545,30 @@ function normalizeHost(host: string): string {
   return host.trim().toLowerCase().replace("-pooler.", ".");
 }
 
-function hostOf(name: "DIRECT_URL" | "DATABASE_URL"): string {
+type DatabaseTarget = { host: string; database: string };
+
+// Reads the host AND the database name (the part after the last "/") of a link.
+function targetOf(name: "DIRECT_URL" | "DATABASE_URL"): DatabaseTarget {
   const url = process.env[name];
   if (!url) {
     throw new Error(`${name} is missing.`);
   }
+  let parsed: URL;
   try {
-    return normalizeHost(new URL(url).hostname);
+    parsed = new URL(url);
   } catch {
     throw new Error(`${name} is not a valid database link.`);
   }
+  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  if (!database) {
+    throw new Error(`${name} has no database name.`);
+  }
+  return { host: normalizeHost(parsed.hostname), database };
 }
 
-// Check 1 + 2: the flag is on AND both links point to the dedicated demo database.
-// (The seed writes with DIRECT_URL; the real services write with DATABASE_URL, so both are checked.)
+// Check 1 + 2: the flag is on, both links point to the demo host,
+// and both links use the SAME database name.
+// (The seed writes with DIRECT_URL; the real services write with DATABASE_URL.)
 function assertDemoDatabaseUrls(): void {
   const expected = process.env.DEMO_DATABASE_HOST;
   if (!expected) {
@@ -559,15 +578,39 @@ function assertDemoDatabaseUrls(): void {
   }
 
   const demoHost = normalizeHost(expected);
-  for (const name of ["DIRECT_URL", "DATABASE_URL"] as const) {
-    if (hostOf(name) !== demoHost) {
+  const direct = targetOf("DIRECT_URL");
+  const pooled = targetOf("DATABASE_URL");
+
+  for (const [name, target] of [["DIRECT_URL", direct], ["DATABASE_URL", pooled]] as const) {
+    if (target.host !== demoHost) {
       throw new Error(
         `Refusing to seed demo history: ${name} does not point to the demo database (DEMO_DATABASE_HOST).`,
       );
     }
   }
 
+  if (direct.database !== pooled.database) {
+    throw new Error(
+      "Refusing to seed demo history: DIRECT_URL and DATABASE_URL use different database names.",
+    );
+  }
+
   getDemoAccountPassword(); // fail early if DEMO_PASSWORD is missing
+}
+
+// Check 2b: ask BOTH live connections which database they are really in.
+// The seed's client and the app client used by the real services must agree,
+// and must match the database name in the links. Read-only.
+async function assertSameLiveDatabase(): Promise<void> {
+  const expectedDatabase = targetOf("DIRECT_URL").database;
+  const [seedSide] = await prisma.$queryRaw<Array<{ database: string }>>`SELECT current_database() AS database`;
+  const [appSide] = await appPrisma.$queryRaw<Array<{ database: string }>>`SELECT current_database() AS database`;
+
+  if (seedSide?.database !== expectedDatabase || appSide?.database !== expectedDatabase) {
+    throw new Error(
+      "Refusing to seed demo history: the seed and the app services are not connected to the same demo database.",
+    );
+  }
 }
 
 // Check 3: a database with real people in it is never touched.
