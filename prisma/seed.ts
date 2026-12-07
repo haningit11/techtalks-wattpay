@@ -24,8 +24,10 @@
  *   4. Expected output ends with:
  *        "WattPay demo history completed!"
  *        "Reconciliation: 0 mismatches. The dashboard matches the bills and payments."
- *   Running it again on an already seeded database changes nothing: it prints
- *   "Demo data already exists, so nothing was changed." and the reconciliation.
+ *   Running it again on a complete demo database changes nothing: it prints
+ *   "Demo data is already complete, so nothing was changed." and the reconciliation.
+ *   If a run stopped halfway (e.g. lost connection), just run it again: it finishes
+ *   the missing parts without duplicating anything.
  *   Never run prisma migrate reset or prisma db push on this database.
  */
 
@@ -177,17 +179,18 @@ async function main() {
   if (withDemoHistory) {
     await assertOnlyDemoUsers(); // checked BEFORE writing anything
 
-    // Safe to run twice: if the demo data is already there, change NOTHING and say so.
-    // (Only the read-only reconciliation check runs.)
-    const alreadySeeded = await prisma.subscriber.findUnique({
-      where: { id: demoId("31000000", 1) },
-      select: { id: true },
-    });
-    if (alreadySeeded) {
-      console.log("\nDemo data already exists, so nothing was changed.");
+    // Safe to run twice: the demo data counts as "already there" only when EVERY
+    // expected piece exists (accounts, subscribers, bills and payments).
+    // A run that failed halfway is NOT complete: the next run finishes it.
+    const progress = await demoSeedProgress();
+    if (progress === "complete") {
+      console.log("\nDemo data is already complete, so nothing was changed.");
       console.log("For a fresh demo database: reset the demo Neon branch, then run the seed again.");
       await runReconciliation();
       return;
+    }
+    if (progress === "partial") {
+      console.log("\nFound incomplete demo data from an earlier run that stopped. Finishing it now.");
     }
   }
 
@@ -744,14 +747,18 @@ async function seedDemoHistory(): Promise<void> {
   // ---- 1. The four demo accounts (section 12) ----
   const demoPasswordHash = await bcrypt.hash(getDemoAccountPassword(), 12);
   for (const account of demoAccounts) {
-    await prisma.user.create({
-      data: { ...account, passwordHash: demoPasswordHash, isActive: true },
+    await prisma.user.upsert({
+      where: { id: account.id },
+      update: {},
+      create: { ...account, passwordHash: demoPasswordHash, isActive: true },
     });
   }
 
   // ---- 2. Third building and Route C ----
-  await prisma.building.create({
-    data: {
+  await prisma.building.upsert({
+    where: { id: ids.buildingC },
+    update: {},
+    create: {
       id: ids.buildingC,
       name: "Building Al-Salam",
       address: "Demo Address C - Lebanon",
@@ -759,8 +766,10 @@ async function seedDemoHistory(): Promise<void> {
     },
   });
 
-  await prisma.collectionRoute.create({
-    data: {
+  await prisma.collectionRoute.upsert({
+    where: { id: ids.routeC },
+    update: {},
+    create: {
       id: ids.routeC,
       name: "Route C",
       description: "Building Al-Salam demo route",
@@ -779,7 +788,11 @@ async function seedDemoHistory(): Promise<void> {
     { id: ids.demoAssignments[4], userId: ids.demoCollector, routeId: ids.routeC },
   ];
   for (const assignment of demoAssignments) {
-    await prisma.userRouteAssignment.create({ data: { ...assignment, isActive: true } });
+    await prisma.userRouteAssignment.upsert({
+      where: { userId_routeId: { userId: assignment.userId, routeId: assignment.routeId } },
+      update: {},
+      create: { ...assignment, isActive: true },
+    });
   }
 
   // ---- 4. Tariffs for September, October and December ----
@@ -811,8 +824,10 @@ async function seedDemoHistory(): Promise<void> {
   const counts = { accepted: 0, resolved: 0, flagged: 0, notReadYet: 0 };
 
   for (const sub of demoSubscribers) {
-    await prisma.subscriber.create({
-      data: {
+    await prisma.subscriber.upsert({
+      where: { id: sub.subscriberId },
+      update: {},
+      create: {
         id: sub.subscriberId,
         fullName: sub.fullName,
         phoneNumber: sub.phone,
@@ -824,8 +839,10 @@ async function seedDemoHistory(): Promise<void> {
       },
     });
 
-    await prisma.subscription.create({
-      data: {
+    await prisma.subscription.upsert({
+      where: { id: sub.subscriptionId },
+      update: {},
+      create: {
         id: sub.subscriptionId,
         subscriberId: sub.subscriberId,
         amperage: sub.amperage,
@@ -840,8 +857,10 @@ async function seedDemoHistory(): Promise<void> {
 
     // New subscriber: only a December starting value, so they have no bill yet.
     if (sub.joinedInDecember) {
-      await prisma.meterReading.create({
-        data: {
+      await prisma.meterReading.upsert({
+        where: { id: readingId(sub.index, READING_MONTHS.length - 1) },
+        update: {},
+        create: {
           id: readingId(sub.index, READING_MONTHS.length - 1),
           subscriptionId: sub.subscriptionId,
           billingMonth: monthDate(CURRENT_MONTH),
@@ -857,8 +876,10 @@ async function seedDemoHistory(): Promise<void> {
     }
 
     // August: the starting value (BASELINE readings are never billed)
-    await prisma.meterReading.create({
-      data: {
+    await prisma.meterReading.upsert({
+      where: { id: readingId(sub.index, 0) },
+      update: {},
+      create: {
         id: readingId(sub.index, 0),
         subscriptionId: sub.subscriptionId,
         billingMonth: monthDate(BASELINE_MONTH),
@@ -892,8 +913,10 @@ async function seedDemoHistory(): Promise<void> {
 
         if (slot === 7) {
           // Unresolved flag: excluded from billing until the Operator reviews it
-          await prisma.meterReading.create({
-            data: {
+          await prisma.meterReading.upsert({
+            where: { id: readingId(sub.index, m) },
+            update: {},
+            create: {
               id: readingId(sub.index, m),
               subscriptionId: sub.subscriptionId,
               billingMonth: monthDate(month),
@@ -912,8 +935,10 @@ async function seedDemoHistory(): Promise<void> {
 
         if (slot === 6) {
           // Resolved flag: the typed value was too low, the Operator kept both values
-          await prisma.meterReading.create({
-            data: {
+          await prisma.meterReading.upsert({
+            where: { id: readingId(sub.index, m) },
+            update: {},
+            create: {
               id: readingId(sub.index, m),
               subscriptionId: sub.subscriptionId,
               billingMonth: monthDate(month),
@@ -932,8 +957,10 @@ async function seedDemoHistory(): Promise<void> {
         }
       }
 
-      await prisma.meterReading.create({
-        data: {
+      await prisma.meterReading.upsert({
+        where: { id: readingId(sub.index, m) },
+        update: {},
+        create: {
           id: readingId(sub.index, m),
           subscriptionId: sub.subscriptionId,
           billingMonth: monthDate(month),
@@ -1007,7 +1034,7 @@ async function seedDemoHistory(): Promise<void> {
     }
   }
 
-  console.log(`Payments: ${paymentsCreated} recorded with receipts`);
+  console.log(`Payments: ${paymentsCreated} recorded with receipts (already-recorded ones are replayed, never doubled)`);
   console.log("December: readings only (no bills), ready to generate live in the demo.");
   console.log("\nWattPay demo history completed!");
 
@@ -1038,6 +1065,52 @@ async function assertCoreScenarioUntouched(month: string): Promise<void> {
         "The demo seed must not change the S1-S5 demo scenario.",
     );
   }
+}
+
+// "none" = no demo data yet, "complete" = every expected piece exists,
+// "partial" = an earlier run stopped halfway (the next run finishes it).
+async function demoSeedProgress(): Promise<"none" | "partial" | "complete"> {
+  const demoSubscribers = buildDemoSubscribers();
+  const subscriptionIds = demoSubscribers.map((sub) => sub.subscriptionId);
+
+  const [accounts, subscribers, bills] = await Promise.all([
+    prisma.user.count({ where: { id: { in: demoAccounts.map((account) => account.id) } } }),
+    prisma.subscriber.count({ where: { id: { in: demoSubscribers.map((sub) => sub.subscriberId) } } }),
+    prisma.bill.findMany({
+      where: {
+        subscriptionId: { in: subscriptionIds },
+        billingMonth: { in: HISTORY_MONTHS.map(monthDate) },
+      },
+      select: { id: true, subscriptionId: true, billingMonth: true },
+    }),
+  ]);
+
+  if (accounts === 0 && subscribers === 0) return "none";
+
+  // What a finished run leaves behind: one bill per billable month, and the planned payments
+  let expectedBills = 0;
+  let expectedPayments = 0;
+  for (const sub of demoSubscribers) {
+    if (sub.joinedInDecember) continue;
+    HISTORY_MONTHS.forEach((month, h) => {
+      if (sub.ended && monthDate(month) > SUBSCRIPTION_END) return;
+      expectedBills += 1;
+      const plan = paymentPlan(sub.index, h);
+      expectedPayments += plan === "FULL" || plan === "PARTIAL" ? 1 : plan === "UNPAID" ? 0 : 2;
+    });
+  }
+
+  const payments = await prisma.payment.count({
+    where: { billId: { in: bills.map((bill) => bill.id) }, idempotencyKey: { startsWith: "demo-seed-" } },
+  });
+
+  const complete =
+    accounts === demoAccounts.length &&
+    subscribers === demoSubscribers.length &&
+    bills.length === expectedBills &&
+    payments === expectedPayments;
+
+  return complete ? "complete" : "partial";
 }
 
 async function payBill(
@@ -1096,6 +1169,7 @@ async function runReconciliation(): Promise<void> {
   console.log("\nReconciliation check:");
   const operator = { id: ids.operator, role: "OPERATOR" as Role };
   const mismatches: string[] = [];
+  let tariffChangedLater = 0;
 
   // Every payment must have its own receipt number
   const receipts = await prisma.payment.findMany({ select: { receiptNumber: true } });
@@ -1126,7 +1200,7 @@ async function runReconciliation(): Promise<void> {
         fixedFee: true,
         consumptionKwh: true,
         ratePerKwh: true,
-        tariff: { select: { ratePerKwh: true, fixedFee: true } },
+        tariff: { select: { ratePerKwh: true, fixedFee: true } }, // only for the info line
         meterReading: { select: { status: true } },
         payments: { select: { amount: true, currency: true } },
       },
@@ -1172,9 +1246,11 @@ async function runReconciliation(): Promise<void> {
         mismatches.push(`${label}: consumption x rate is not the energy charge`);
       }
 
-      // Old bills keep their original rate (the tariff they were made with)
+      // Historical snapshots: every check above uses the bill's OWN saved rate and fee,
+      // never today's tariff. If a tariff is edited later, old bills must keep their
+      // original values, so a different current tariff is NOT a mismatch (info only).
       if (!bill.ratePerKwh.eq(bill.tariff.ratePerKwh) || !bill.fixedFee.eq(bill.tariff.fixedFee)) {
-        mismatches.push(`${label}: rate or fixed fee differs from its tariff`);
+        tariffChangedLater += 1;
       }
 
       // Flagged (unresolved) readings must never be billed
@@ -1220,6 +1296,10 @@ async function runReconciliation(): Promise<void> {
         `billed ${moneyText(billed) || "0"}, collected ${moneyText(collected) || "0"}, ` +
         `outstanding ${moneyText(outstanding) || "0"}, flagged readings ${flagged}`,
     );
+  }
+
+  if (tariffChangedLater > 0) {
+    console.log(`  Info: ${tariffChangedLater} bill(s) keep their original rate although their tariff was changed later (expected).`);
   }
 
   if (mismatches.length === 0) {
