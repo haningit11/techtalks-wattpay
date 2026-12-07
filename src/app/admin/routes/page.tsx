@@ -120,7 +120,7 @@ async function RoutesContent() {
 }
 
 // Small message boxes used by the empty, error and unauthorized states
-function StateMessage({ title, children }: { title: string; children: React.ReactNode }) {
+function StateMessage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section role="alert" className="grid gap-2 rounded-lg border p-4">
       <h2 className="text-lg">{title}</h2>
@@ -129,6 +129,6 @@ function StateMessage({ title, children }: { title: string; children: React.Reac
   );
 }
 
-function EmptyMessage({ children }: { children: React.ReactNode }) {
+function EmptyMessage({ children }: { children: ReactNode }) {
   return <p className="wp-text-secondary rounded-lg border border-dashed p-4">{children}</p>;
 }
