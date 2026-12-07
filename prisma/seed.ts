@@ -9,6 +9,8 @@ import { prisma as appPrisma } from "../src/lib/prisma";
 import { generateMonthlyBills } from "../src/server/services/billing.service";
 import { PaymentConflictError, recordPayment } from "../src/server/services/payment.service";
 import type { SessionUser } from "../src/server/auth/guards";
+import type { Role } from "../src/server/auth/permissions";
+import { getDashboard } from "../src/server/services/dashboard.service";
 
 // ================================================
 // DATABASE CONNECTION
@@ -136,6 +138,19 @@ async function main() {
 
   if (withDemoHistory) {
     await assertOnlyDemoUsers(); // checked BEFORE writing anything
+
+    // Safe to run twice: if the demo data is already there, change NOTHING and say so.
+    // (Only the read-only reconciliation check runs.)
+    const alreadySeeded = await prisma.subscriber.findUnique({
+      where: { id: demoId("31000000", 1) },
+      select: { id: true },
+    });
+    if (alreadySeeded) {
+      console.log("\nDemo data already exists, so nothing was changed.");
+      console.log("For a fresh demo database: reset the demo Neon branch, then run the seed again.");
+      await runReconciliation();
+      return;
+    }
   }
 
   // ==============================================
@@ -587,17 +602,19 @@ type DemoSubscriber = {
   ended: boolean; // ENDED after October: billed for Sep + Oct only
 };
 
-// 17 on Route A, 18 on Route B, 20 on Route C (= 20 per route with S1-S5).
+// Subscribers take turns between the 3 routes (A, B, C, A, B, C...),
+// so the split stays even whatever DEMO_SUBSCRIBER_COUNT is.
+const DEMO_ROUTES = [
+  { buildingId: ids.buildingA, buildingName: "Building Al-Nour", routeId: ids.routeA },
+  { buildingId: ids.buildingB, buildingName: "Building Al-Majd", routeId: ids.routeB },
+  { buildingId: ids.buildingC, buildingName: "Building Al-Salam", routeId: ids.routeC },
+];
+
 function buildDemoSubscribers(): DemoSubscriber[] {
   const list: DemoSubscriber[] = [];
 
   for (let i = 0; i < DEMO_SUBSCRIBER_COUNT; i++) {
-    const onRoute =
-      i < 17
-        ? { buildingId: ids.buildingA, buildingName: "Building Al-Nour", routeId: ids.routeA }
-        : i < 35
-          ? { buildingId: ids.buildingB, buildingName: "Building Al-Majd", routeId: ids.routeB }
-          : { buildingId: ids.buildingC, buildingName: "Building Al-Salam", routeId: ids.routeC };
+    const onRoute = DEMO_ROUTES[i % DEMO_ROUTES.length];
 
     list.push({
       index: i,
@@ -606,7 +623,7 @@ function buildDemoSubscribers(): DemoSubscriber[] {
       fullName: `${FIRST_NAMES[i % FIRST_NAMES.length]} ${LAST_NAMES[(i * 5) % LAST_NAMES.length]}`,
       phone: `+9617101${String(i + 1).padStart(4, "0")}`,
       amperage: i % 3 === 0 ? "10.00" : "5.00",
-      ended: i === 12 || i === 40,
+      ended: i % 25 === 12, // about 1 in 25 subscriptions ended after October
       ...onRoute,
     });
   }
@@ -632,12 +649,13 @@ function paymentPlan(subscriberIndex: number, historyIndex: number): PaymentPlan
   return slot < 4 ? "FULL" : slot < 6 ? "PARTIAL" : "UNPAID";
 }
 
-// A bill for month M is paid during month M+1.
-// November bills are paid on Dec 1-6 so no payment is in the future.
+// The dashboard counts "collected" by paymentDate, so a bill is paid in its own
+// billing month (day 5-18, the second half of a split 7 days later).
+// This way each month's dashboard shows its own collections, and nothing is in the future.
 function paymentDateFor(month: string, subscriberIndex: number, extraDays = 0): Date {
   const start = monthDate(month);
-  const day = month === "2026-11-01" ? 1 + (subscriberIndex % 6) : 3 + ((subscriberIndex * 5) % 20);
-  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, day + extraDays, 10, 0, 0));
+  const day = 5 + ((subscriberIndex * 5) % 14) + extraDays;
+  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), day, 10, 0, 0));
 }
 
 // ================================================
@@ -869,6 +887,155 @@ async function seedDemoHistory(): Promise<void> {
   );
   console.log("December: readings only (no bills), ready to generate live in the demo.");
   console.log("\nWattPay demo history completed!");
+
+  await runReconciliation();
+}
+
+// ================================================
+// RECONCILIATION CHECK (task 2.2)
+// ================================================
+// Recounts every bill and payment straight from the database and compares the
+// result with the REAL dashboard service. Read-only: it never changes data.
+// It also checks each bill on its own (status, money maths, original rate).
+
+type MoneyByCurrency = Map<string, Prisma.Decimal>;
+
+function addMoney(totals: MoneyByCurrency, currency: string, amount: Prisma.Decimal): void {
+  totals.set(currency, (totals.get(currency) ?? new Prisma.Decimal(0)).plus(amount));
+}
+
+// Turns the totals into "USD 123.45" text so they compare the same way as the dashboard
+function moneyText(totals: MoneyByCurrency): string {
+  return [...totals]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, amount]) => `${currency} ${amount.toFixed(2, Prisma.Decimal.ROUND_HALF_UP)}`)
+    .join(", ");
+}
+
+function dashboardMoneyText(amounts: { currency: string; amount: string }[]): string {
+  return [...amounts]
+    .sort((a, b) => a.currency.localeCompare(b.currency))
+    .map((item) => `${item.currency} ${item.amount}`)
+    .join(", ");
+}
+
+async function runReconciliation(): Promise<void> {
+  console.log("\nReconciliation check:");
+  const operator = { id: ids.operator, role: "OPERATOR" as Role };
+  const mismatches: string[] = [];
+
+  for (const month of [...HISTORY_MONTHS, CURRENT_MONTH]) {
+    const start = monthDate(month);
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+    const range = { gte: start, lt: end };
+
+    // ---- 1. Our own count, straight from the database ----
+    const bills = await prisma.bill.findMany({
+      where: { billingMonth: range },
+      select: {
+        id: true,
+        status: true,
+        currency: true,
+        totalAmount: true,
+        energyCharge: true,
+        fixedFee: true,
+        consumptionKwh: true,
+        ratePerKwh: true,
+        tariff: { select: { ratePerKwh: true, fixedFee: true } },
+        meterReading: { select: { status: true } },
+        payments: { select: { amount: true, currency: true } },
+      },
+    });
+
+    const counts = { total: bills.length, UNPAID: 0, PARTIALLY_PAID: 0, PAID: 0 };
+    const billed: MoneyByCurrency = new Map();
+    const outstanding: MoneyByCurrency = new Map();
+
+    for (const bill of bills) {
+      const label = `${month} bill ${bill.id}`;
+      counts[bill.status] += 1;
+      addMoney(billed, bill.currency, bill.totalAmount);
+
+      let paid = new Prisma.Decimal(0);
+      for (const payment of bill.payments) {
+        if (payment.currency !== bill.currency) mismatches.push(`${label}: payment currency differs from bill currency`);
+        paid = paid.plus(payment.amount);
+      }
+      addMoney(outstanding, bill.currency, Prisma.Decimal.max(bill.totalAmount.minus(paid), 0));
+
+      // The status must match the money actually paid
+      const expectedStatus = paid.isZero() ? "UNPAID" : paid.gte(bill.totalAmount) ? "PAID" : "PARTIALLY_PAID";
+      if (bill.status !== expectedStatus) {
+        mismatches.push(`${label}: status is ${bill.status} but payments say ${expectedStatus}`);
+      }
+      if (paid.gt(bill.totalAmount)) mismatches.push(`${label}: paid more than its total`);
+
+      // The money maths must follow the tariff formula
+      if (!bill.energyCharge.plus(bill.fixedFee).eq(bill.totalAmount)) {
+        mismatches.push(`${label}: energy charge + fixed fee is not the total`);
+      }
+      if (!bill.consumptionKwh.mul(bill.ratePerKwh).toDecimalPlaces(2).eq(bill.energyCharge)) {
+        mismatches.push(`${label}: consumption x rate is not the energy charge`);
+      }
+
+      // Old bills keep their original rate (the tariff they were made with)
+      if (!bill.ratePerKwh.eq(bill.tariff.ratePerKwh) || !bill.fixedFee.eq(bill.tariff.fixedFee)) {
+        mismatches.push(`${label}: rate or fixed fee differs from its tariff`);
+      }
+
+      // Flagged (unresolved) readings must never be billed
+      if (bill.meterReading.status !== "ACCEPTED" && bill.meterReading.status !== "RESOLVED") {
+        mismatches.push(`${label}: billed a ${bill.meterReading.status} reading`);
+      }
+    }
+
+    const collected: MoneyByCurrency = new Map();
+    const paymentsThisMonth = await prisma.payment.findMany({
+      where: { paymentDate: range },
+      select: { amount: true, currency: true },
+    });
+    for (const payment of paymentsThisMonth) addMoney(collected, payment.currency, payment.amount);
+
+    const flagged = await prisma.meterReading.count({ where: { billingMonth: range, status: "FLAGGED" } });
+
+    // ---- 2. What the real dashboard service says ----
+    const dashboard = await getDashboard(operator, start);
+
+    // ---- 3. Compare ----
+    for (const key of ["total", "UNPAID", "PARTIALLY_PAID", "PAID"] as const) {
+      if (dashboard.billCounts[key] !== counts[key]) {
+        mismatches.push(`${month}: ${key} bills: dashboard ${dashboard.billCounts[key]}, database ${counts[key]}`);
+      }
+    }
+    const moneyChecks = [
+      ["billed", dashboardMoneyText(dashboard.billedByCurrency), moneyText(billed)],
+      ["collected", dashboardMoneyText(dashboard.collectedByCurrency), moneyText(collected)],
+      ["outstanding", dashboardMoneyText(dashboard.outstandingByCurrency), moneyText(outstanding)],
+    ] as const;
+    for (const [name, fromDashboard, fromDatabase] of moneyChecks) {
+      if (fromDashboard !== fromDatabase) {
+        mismatches.push(`${month}: ${name}: dashboard "${fromDashboard}", database "${fromDatabase}"`);
+      }
+    }
+    if (dashboard.unresolvedFlaggedReadings !== flagged) {
+      mismatches.push(`${month}: flagged readings: dashboard ${dashboard.unresolvedFlaggedReadings}, database ${flagged}`);
+    }
+
+    console.log(
+      `  ${month}: ${counts.total} bills (${counts.PAID} paid, ${counts.PARTIALLY_PAID} partly paid, ${counts.UNPAID} unpaid), ` +
+        `billed ${moneyText(billed) || "0"}, collected ${moneyText(collected) || "0"}, ` +
+        `outstanding ${moneyText(outstanding) || "0"}, flagged readings ${flagged}`,
+    );
+  }
+
+  if (mismatches.length === 0) {
+    console.log("Reconciliation: 0 mismatches. The dashboard matches the bills and payments.");
+    return;
+  }
+
+  console.error(`Reconciliation: ${mismatches.length} mismatch(es):`);
+  for (const mismatch of mismatches) console.error(`  - ${mismatch}`);
+  process.exitCode = 1;
 }
 
 // Hanin's S1-S5 demo scenario must not change. The billing service bills EVERY accepted
