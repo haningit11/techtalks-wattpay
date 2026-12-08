@@ -10,8 +10,6 @@ import {
   ArrowDownLeft,
   FileText,
   MapPin,
-  UserCheck,
-  UserX,
   Route as RouteIcon,
 } from "lucide-react";
 
@@ -30,6 +28,8 @@ import PaymentHistory, {
 
 import ReceiptDetails from "@/components/features/payments/ReceiptDetails";
 import Avatar from "@/ui/components/data-display/Avatar";
+import { LogoutButton } from "@/components/auth/LogoutButton";
+import { useCollectorIdentity } from "@/components/features/payments/CollectorIdentity";
 import {
   Card,
   CardHeader,
@@ -117,8 +117,7 @@ type PendingPayment = {
   idempotencyKey: string;
 };
 
-type VisitStatus = "VISITED" | "NOT_VISITED";
-type SubscriberFilter = "all" | "not-visited" | "outstanding";
+type SubscriberFilter = "all" | "outstanding";
 
 /* =========================================================
    CONSTANTS
@@ -272,6 +271,7 @@ function getSubscriberTotals(
 ========================================================= */
 
 export default function CollectorPage() {
+  const collectorName = useCollectorIdentity();
   const [bills, setBills] = useState<Bill[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
 
@@ -286,15 +286,12 @@ export default function CollectorPage() {
     useState("");
   const [requestedSelectedBillId, setSelectedBillId] = useState("");
 
-  const [visitStatuses, setVisitStatuses] = useState<
-    Record<string, VisitStatus>
-  >({});
-
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<SubscriberFilter>("all");
 
   const [paymentAmount, setPaymentAmount] = useState("");
   const [notes, setNotes] = useState("");
+  const [paymentDraftBillId, setPaymentDraftBillId] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [recovery, setRecovery] = useState<"checking" | "clear" | "pending" | "blocked" | "confirmed">("checking");
@@ -390,6 +387,7 @@ export default function CollectorPage() {
       setSelectedSubscriberId(bill.subscriber.id);
       setSelectedBillId(bill.id);
 
+      setPaymentDraftBillId(bill.id);
       setPaymentAmount(pending.amount);
       setNotes(pending.notes);
 
@@ -581,11 +579,23 @@ export default function CollectorPage() {
     (subscriber) => subscriber.routeId === selectedRouteId
   );
 
-  const selectedSubscriberId = routeSubscribers.some(
+  function filterSubscribers(searchText: string, selectedFilter: SubscriberFilter) {
+    return routeSubscribers.filter((subscriber) => {
+      const matchesSearch = `${subscriber.name} ${subscriber.id} ${subscriber.address}`
+        .toLowerCase()
+        .includes(searchText.toLowerCase());
+      const balance = getSubscriberTotals(subscriber.id, bills).outstanding;
+      return matchesSearch && (selectedFilter === "all" || balance > 0);
+    });
+  }
+
+  const filteredSubscribers = filterSubscribers(search, filter);
+
+  const selectedSubscriberId = filteredSubscribers.some(
     (subscriber) => subscriber.id === requestedSelectedSubscriberId
   )
     ? requestedSelectedSubscriberId
-    : routeSubscribers[0]?.id ?? "";
+    : filteredSubscribers[0]?.id ?? "";
 
   const subscriberBillsForSelection = bills.filter(
     (bill) => bill.subscriber.id === selectedSubscriberId
@@ -600,6 +610,9 @@ export default function CollectorPage() {
           (bill) => getBillBalance(bill) > 0
         ) ?? subscriberBillsForSelection[0]
       )?.id ?? "";
+
+  const activePaymentAmount = paymentDraftBillId === selectedBillId ? paymentAmount : "";
+  const activeNotes = paymentDraftBillId === selectedBillId ? notes : "";
 
   /* =========================================================
      SELECTED DATA
@@ -681,14 +694,6 @@ export default function CollectorPage() {
     0
   );
 
-  const visitedCount = routeSubscribers.filter(
-    (subscriber) =>
-      visitStatuses[subscriber.id] === "VISITED"
-  ).length;
-
-  const notVisitedCount =
-    routeSubscribers.length - visitedCount;
-
   const collectionProgress =
     routeBilled > 0
       ? Math.min((routeCollected / routeBilled) * 100, 100)
@@ -715,46 +720,6 @@ export default function CollectorPage() {
     .reduce((total, payment) => total + payment.amount, 0);
 
   /* =========================================================
-     FILTERED SUBSCRIBERS
-  ========================================================= */
-
-  const filteredSubscribers = useMemo(() => {
-    return subscribers.filter((subscriber) => {
-      if (subscriber.routeId !== selectedRouteId) {
-        return false;
-      }
-
-      const matchesSearch = `${subscriber.name} ${subscriber.id} ${subscriber.address}`
-        .toLowerCase()
-        .includes(search.toLowerCase());
-
-      const balance = bills
-        .filter((bill) => bill.subscriber.id === subscriber.id)
-        .reduce(
-          (total, bill) => total + getBillBalance(bill),
-          0
-        );
-
-      const visitStatus = visitStatuses[subscriber.id];
-
-      const matchesFilter =
-        filter === "all" ||
-        (filter === "not-visited" &&
-          visitStatus === "NOT_VISITED") ||
-        (filter === "outstanding" && balance > 0);
-
-      return matchesSearch && matchesFilter;
-    });
-  }, [
-    subscribers,
-    selectedRouteId,
-    search,
-    filter,
-    bills,
-    visitStatuses,
-  ]);
-
-  /* =========================================================
      SELECTED SUBSCRIBER TOTALS
   ========================================================= */
 
@@ -766,11 +731,11 @@ export default function CollectorPage() {
     ? getBillBalance(selectedBill)
     : 0;
 
-  const numericPayment = Number(paymentAmount);
+  const numericPayment = Number(activePaymentAmount);
 
   const paymentIsValid =
     recovery === "pending" && retryPayment?.billId === selectedBillId ? true :
-    recovery === "clear" && paymentAmount.trim() !== "" &&
+    recovery === "clear" && activePaymentAmount.trim() !== "" &&
     Number.isFinite(numericPayment) &&
     numericPayment > 0 &&
     numericPayment <= selectedBillBalance;
@@ -783,6 +748,33 @@ export default function CollectorPage() {
     setMessage("");
     setMessageType("");
     setReceiptPayment(null);
+  }
+
+  function updateFilteredSelection(searchText: string, selectedFilter: SubscriberFilter) {
+    const matches = filterSubscribers(searchText, selectedFilter);
+    const nextId = matches.some((subscriber) => subscriber.id === selectedSubscriberId)
+      ? selectedSubscriberId
+      : matches[0]?.id ?? "";
+    setSelectedSubscriberId(nextId);
+    if (nextId !== selectedSubscriberId) {
+      setSelectedBillId("");
+      setPaymentDraftBillId("");
+      setPaymentAmount("");
+      setNotes("");
+      clearPaymentFeedback();
+    }
+  }
+
+  function handleSearchChange(value: string) {
+    if (pendingPaymentRef.current || hasPendingPayment) return;
+    updateFilteredSelection(value, filter);
+    setSearch(value);
+  }
+
+  function handleFilterChange(value: SubscriberFilter) {
+    if (pendingPaymentRef.current || hasPendingPayment) return;
+    updateFilteredSelection(search, value);
+    setFilter(value);
   }
 
   function handleRouteChange(routeId: string) {
@@ -857,16 +849,6 @@ export default function CollectorPage() {
     clearPaymentFeedback();
   }
 
-  function handleVisitStatusChange(subscriberId: string) {
-    setVisitStatuses((previous) => ({
-      ...previous,
-      [subscriberId]:
-        previous[subscriberId] === "VISITED"
-          ? "NOT_VISITED"
-          : "VISITED",
-    }));
-  }
-
   /* =========================================================
      RECORD PAYMENT
   ========================================================= */
@@ -883,11 +865,11 @@ export default function CollectorPage() {
     const pendingPayment = pendingPaymentRef.current;
     if (recovery === "pending" && (!pendingPayment || pendingPayment.billId !== selectedBill.id)) return;
 
-    const amount = Number(paymentAmount);
+    const amount = Number(activePaymentAmount);
     const remainingBalance = getBillBalance(selectedBill);
 
     const normalizedAmount = amount.toFixed(2);
-    const normalizedNotes = notes.trim();
+    const normalizedNotes = activeNotes.trim();
 
     if (!Number.isFinite(amount) || amount <= 0) {
       setMessage("Enter a payment amount greater than zero.");
@@ -952,6 +934,10 @@ export default function CollectorPage() {
     }
 
     pendingPaymentRef.current = newPendingPayment;
+    setSelectedSubscriberId(selectedSubscriber.id);
+    setSelectedBillId(selectedBill.id);
+    setSearch("");
+    setFilter("all");
     setRetryPayment(newPendingPayment);
     setRecovery("pending");
 
@@ -1148,7 +1134,7 @@ export default function CollectorPage() {
       {/* HEADER */}
    <header className="collector-header sticky top-0 z-20 flex items-center justify-between border-b border-[var(--color-border)] bg-white px-4 sm:px-6 lg:px-8">
         <div className="min-w-0">
-          <h1 className="truncate text-base font-semibold text-[var(--color-text)] sm:text-lg">
+          <h1 className="text-base font-semibold text-[var(--color-text)] sm:text-lg">
             Payment Collector Workspace
           </h1>
 
@@ -1157,13 +1143,15 @@ export default function CollectorPage() {
           </p>
         </div>
 
-        <div className="ml-3 flex shrink-0 items-center gap-3 sm:gap-4">
+        <div className="collector-header-actions">
           <span className="collector-online-indicator">
             <span className="collector-online-indicator__dot" />
             Online
           </span>
 
-          <Avatar name="Payment Collector" size="sm" />
+          <Avatar name={collectorName} size="sm" />
+          <span className="sr-only">Signed in as {collectorName}</span>
+          <LogoutButton className="collector-logout" />
         </div>
       </header>
 
@@ -1175,7 +1163,7 @@ export default function CollectorPage() {
           </h2>
 
           <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--color-text-secondary)] sm:text-base">
-            Select a route, track subscriber visits, and manage collected payments.
+            Select a route and manage collected payments.
           </p>
         </section>
 
@@ -1319,10 +1307,6 @@ export default function CollectorPage() {
               const routeSubscriberCount =
                 route.subscriberIds.length;
 
-              const routeVisitCount = route.subscriberIds.filter(
-                (id) => visitStatuses[id] === "VISITED"
-              ).length;
-
               const routeOutstanding = bills
                 .filter((bill) =>
                   route.subscriberIds.includes(bill.subscriber.id)
@@ -1367,7 +1351,7 @@ export default function CollectorPage() {
                     </p>
                   </div>
 
-                  <div className="mt-4 flex items-end justify-between gap-3">
+                  <div className="collector-route-metrics mt-4">
                     <div className="text-left">
                       <p className="text-xs text-[var(--color-text-secondary)]">
                         Subscribers
@@ -1375,16 +1359,6 @@ export default function CollectorPage() {
 
                       <p className="mt-1 text-lg font-bold text-[var(--color-text)]">
                         {routeSubscriberCount}
-                      </p>
-                    </div>
-
-                    <div className="text-right">
-                      <p className="text-xs text-[var(--color-text-secondary)]">
-                        Visited
-                      </p>
-
-                      <p className="mt-1 text-lg font-bold text-[var(--color-teal)]">
-                        {routeVisitCount}/{routeSubscriberCount}
                       </p>
                     </div>
 
@@ -1428,45 +1402,7 @@ export default function CollectorPage() {
             </div>
 
             {/* ROUTE STATISTICS */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Card>
-                <CardContent>
-                  <div className="flex items-center gap-2">
-                    <UserCheck
-                      size={17}
-                      className="text-[var(--color-success)]"
-                    />
-
-                    <p className="text-xs text-[var(--color-text-secondary)]">
-                      Visited
-                    </p>
-                  </div>
-
-                  <p className="mt-3 text-2xl font-bold text-[var(--color-success)]">
-                    {visitedCount}
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardContent>
-                  <div className="flex items-center gap-2">
-                    <UserX
-                      size={17}
-                      className="text-[var(--color-warning)]"
-                    />
-
-                    <p className="text-xs text-[var(--color-text-secondary)]">
-                      Not visited
-                    </p>
-                  </div>
-
-                  <p className="mt-3 text-2xl font-bold text-[var(--color-warning)]">
-                    {notVisitedCount}
-                  </p>
-                </CardContent>
-              </Card>
-
+            <div>
               <Card>
                 <CardContent>
                   <div className="flex items-center gap-2">
@@ -1573,7 +1509,8 @@ export default function CollectorPage() {
                 <Input
                   type="search"
                   value={search}
-                  onChange={(event) => setSearch(event.target.value)}
+                  onChange={(event) => handleSearchChange(event.target.value)}
+                  disabled={hasPendingPayment}
                   placeholder="Search this route..."
                   aria-label="Search subscribers in selected route"
                   leftIcon={<Search size={17} />}
@@ -1586,7 +1523,8 @@ export default function CollectorPage() {
                   type="button"
                   size="sm"
                   variant={filter === "all" ? "teal" : "secondary"}
-                  onClick={() => setFilter("all")}
+                  onClick={() => handleFilterChange("all")}
+                  disabled={hasPendingPayment}
                 >
                   All
                 </Button>
@@ -1595,20 +1533,10 @@ export default function CollectorPage() {
                   type="button"
                   size="sm"
                   variant={
-                    filter === "not-visited" ? "teal" : "secondary"
-                  }
-                  onClick={() => setFilter("not-visited")}
-                >
-                  Not visited
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={
                     filter === "outstanding" ? "teal" : "secondary"
                   }
-                  onClick={() => setFilter("outstanding")}
+                  onClick={() => handleFilterChange("outstanding")}
+                  disabled={hasPendingPayment}
                 >
                   Outstanding
                 </Button>
@@ -1626,9 +1554,6 @@ export default function CollectorPage() {
                       subscriber.id,
                       bills
                     );
-
-                    const visitStatus =
-                      visitStatuses[subscriber.id] ?? "NOT_VISITED";
 
                     const collectionStatus =
                       getSubscriberCollectionStatus(
@@ -1661,24 +1586,12 @@ export default function CollectorPage() {
                               {subscriber.name}
                             </p>
 
-                            <p className="mt-1 truncate text-xs text-[var(--color-text-secondary)]">
-                              {subscriber.id} · {subscriber.address}
+                            <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                              {subscriber.address}
                             </p>
+                            <span className="sr-only">Subscriber ID: {subscriber.id}</span>
 
                             <div className="mt-2 flex flex-wrap gap-1.5">
-                              <StatusBadge
-                                status={
-                                  visitStatus === "VISITED"
-                                    ? "ACTIVE"
-                                    : "PENDING"
-                                }
-                                label={
-                                  visitStatus === "VISITED"
-                                    ? "Visited"
-                                    : "Not visited"
-                                }
-                              />
-
                               <StatusBadge
                                 status={
                                   collectionStatus === "COLLECTED"
@@ -1776,50 +1689,6 @@ export default function CollectorPage() {
                       </div>
                     </div>
 
-                    {/* VISIT STATUS */}
-                    <div className="mt-5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-secondary)] p-4">
-                      <div>
-                        <p className="text-sm font-semibold text-[var(--color-text)]">
-                          Subscriber Visit Status
-                        </p>
-
-                        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                          Track whether this subscriber has been visited.
-                        </p>
-                      </div>
-
-                      <Button
-                        type="button"
-                        size="md"
-                        variant={
-                          visitStatuses[selectedSubscriber.id] ===
-                          "VISITED"
-                            ? "secondary"
-                            : "teal"
-                        }
-                        fullWidth
-                        className="mt-3"
-                        leftIcon={
-                          visitStatuses[selectedSubscriber.id] ===
-                          "VISITED" ? (
-                            <UserX size={17} />
-                          ) : (
-                            <UserCheck size={17} />
-                          )
-                        }
-                        onClick={() =>
-                          handleVisitStatusChange(
-                            selectedSubscriber.id
-                          )
-                        }
-                      >
-                        {visitStatuses[selectedSubscriber.id] ===
-                        "VISITED"
-                          ? "Mark as not visited"
-                          : "Mark as visited"}
-                      </Button>
-                    </div>
-
                     {/* SUBSCRIBER FINANCIAL SUMMARY */}
                     <div className="mt-3 grid grid-cols-2 gap-3">
                       <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
@@ -1894,17 +1763,19 @@ export default function CollectorPage() {
                       : null
                   }
                   selectedBillBalance={selectedBillBalance}
-                  paymentAmount={paymentAmount}
-                  notes={notes}
+                  paymentAmount={activePaymentAmount}
+                  notes={activeNotes}
                   isSubmitting={isSubmitting}
                   retrying={recovery === "pending" && retryPayment?.billId === selectedBillId}
                   paymentIsValid={paymentIsValid}
-                  message={message}
+                  message={paymentDraftBillId === selectedBillId ? message : ""}
                   messageType={messageType}
                   receiptNumber={receiptPayment?.receiptNumber}
                   onAmountChange={(value) => {
                     if (pendingPaymentRef.current) return;
 
+                    if (paymentDraftBillId !== selectedBillId) setNotes("");
+                    setPaymentDraftBillId(selectedBillId);
                     setPaymentAmount(value);
                     setMessage("");
                     setMessageType("");
@@ -1913,6 +1784,8 @@ export default function CollectorPage() {
                   onNotesChange={(value) => {
                     if (pendingPaymentRef.current) return;
 
+                    if (paymentDraftBillId !== selectedBillId) setPaymentAmount("");
+                    setPaymentDraftBillId(selectedBillId);
                     setNotes(value);
                   }}
                   onSubmit={handleRecordPayment}
