@@ -1,7 +1,7 @@
 // tests/authorization.test.ts
 // Checks the permission rules (TDD 6.2) and the guards (TDD 5.3).
 
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { can, getScope, PERMISSIONS, ROLES, HOME_PAGE } from "../src/server/auth/permissions";
 import {
   AuthError,
@@ -10,6 +10,27 @@ import {
   requireRecordAccess,
   type SessionUser,
 } from "../src/server/auth/guards";
+
+const { db, authMock } = vi.hoisted(() => ({
+  db: {
+    user: { findUnique: vi.fn() },
+    userRouteAssignment: { findMany: vi.fn() },
+    bill: { findMany: vi.fn() },
+    payment: { groupBy: vi.fn() },
+    meterReading: { findMany: vi.fn(), count: vi.fn() },
+    subscription: { findMany: vi.fn() },
+  },
+  authMock: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/auth", () => ({ auth: authMock }));
+
+import { Prisma } from "@/generated/prisma/client";
+import { POST as generateBills } from "@/app/api/bills/route";
+import { getBill, listBills } from "@/server/services/billing.service";
+import { getDashboard } from "@/server/services/dashboard.service";
+import { getPaymentById, listPayments, recordPayment, type PaymentRepository, type PaymentWithContext } from "@/server/services/payment.service";
+import type { Role } from "@/server/auth/permissions";
 
 describe("Permission matrix (TDD 6.2)", () => {
   // --- Things that MUST be allowed ---
@@ -133,5 +154,179 @@ describe("Guards (TDD 5.3)", () => {
   it("Operator can access any subscriber's records", () => {
     const scope = requireRole(operator, "bills:view");
     expect(refusal(() => requireRecordAccess(scope, operator, s3Record))).toBeNull();
+  });
+});
+
+// Independent route and ownership fixtures; no seed or cross-test data is used.
+const ids = {
+  operator: "11111111-1111-4111-8111-111111111111",
+  reader: "22222222-2222-4222-8222-222222222222",
+  collector: "33333333-3333-4333-8333-333333333333",
+  subscriber: "44444444-4444-4444-8444-444444444444",
+  otherSubscriber: "55555555-5555-4555-8555-555555555555",
+  routeA: "66666666-6666-4666-8666-666666666666",
+  routeB: "77777777-7777-4777-8777-777777777777",
+  billA: "88888888-8888-4888-8888-888888888888",
+  billB: "99999999-9999-4999-8999-999999999999",
+  paymentA: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  paymentB: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+};
+
+const actors: Record<Role, SessionUser> = {
+  OPERATOR: { id: ids.operator, role: "OPERATOR", fullName: "Operator" },
+  METER_READER: { id: ids.reader, role: "METER_READER", fullName: "Reader" },
+  PAYMENT_COLLECTOR: { id: ids.collector, role: "PAYMENT_COLLECTOR", fullName: "Collector" },
+  SUBSCRIBER: { id: ids.subscriber, role: "SUBSCRIBER", fullName: "Subscriber" },
+};
+
+const records = [
+  { billId: ids.billA, paymentId: ids.paymentA, routeId: ids.routeA, ownerId: ids.subscriber },
+  { billId: ids.billB, paymentId: ids.paymentB, routeId: ids.routeB, ownerId: ids.otherSubscriber },
+];
+
+function billFixture(record: typeof records[number]) {
+  const decimal = (value: string) => new Prisma.Decimal(value);
+  return {
+    id: record.billId, billingMonth: new Date("2026-01-01T00:00:00Z"), status: "UNPAID", currency: "USD",
+    totalAmount: decimal("55"), amperageSnapshot: decimal("5"), previousReadingSnapshot: decimal("0"),
+    currentReadingSnapshot: decimal("100"), consumptionKwh: decimal("100"), ratePerKwh: decimal("0.45"),
+    energyCharge: decimal("45"), fixedFee: decimal("10"), payments: [],
+    subscription: { subscriber: { id: record.ownerId, fullName: "Fixture subscriber", address: "Fixture address", route: { id: record.routeId, name: "Fixture route" } } },
+  };
+}
+
+type BillWhere = { AND: [{ subscription?: { subscriber: { routeId?: { in: string[] }; userId?: string } } }, { id?: string; subscription?: { subscriber: { routeId: string } } }] };
+
+function makePaymentRepository(): PaymentRepository {
+  const fixturePayments = records.map((record) => ({
+    id: record.paymentId, billId: record.billId,
+    bill: { subscription: { subscriber: { routeId: record.routeId, userId: record.ownerId } } },
+  })) as unknown as PaymentWithContext[];
+  return {
+    findActiveActor: vi.fn(async (id: string) => {
+      const actor = Object.values(actors).find((candidate) => candidate.id === id);
+      return actor ? { id, role: actor.role, isActive: true, subscriberIsActive: actor.role === "SUBSCRIBER" ? true : null } : null;
+    }),
+    withBillLock: vi.fn(async (_id, work) => work(repository)),
+    findBillForPayment: vi.fn(async () => null),
+    findBillRouteId: vi.fn(async (id) => records.find((record) => record.billId === id)?.routeId ?? null),
+    findSubscriberRouteId: vi.fn(async () => null),
+    findActiveAssignedRouteIds: vi.fn(async () => [ids.routeA]),
+    sumPaymentsForBill: vi.fn(), findPaymentByIdempotencyKey: vi.fn(), createPayment: vi.fn(),
+    updateBillStatus: vi.fn(), createAuditLog: vi.fn(),
+    findPayments: vi.fn(async (criteria) => fixturePayments.filter((payment) => {
+      const subscriber = payment.bill.subscription.subscriber;
+      return (!criteria.routeIds || criteria.routeIds.includes(subscriber.routeId)) &&
+        (!criteria.ownerUserId || subscriber.userId === criteria.ownerUserId) &&
+        (!criteria.billId || payment.billId === criteria.billId);
+    })),
+    findPaymentById: vi.fn(async (id) => fixturePayments.find((payment) => payment.id === id) ?? null),
+  };
+}
+
+let repository: PaymentRepository;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  repository = makePaymentRepository();
+  db.userRouteAssignment.findMany.mockResolvedValue([{ routeId: ids.routeA }]);
+  db.bill.findMany.mockImplementation(async ({ where }: { where: BillWhere }) => {
+    const [scope, filter] = where.AND;
+    const subscriber = scope.subscription?.subscriber;
+    return records.filter((record) =>
+      (!subscriber?.routeId || subscriber.routeId.in.includes(record.routeId)) &&
+      (!subscriber?.userId || subscriber.userId === record.ownerId) &&
+      (!filter.id || filter.id === record.billId) &&
+      (!filter.subscription || filter.subscription.subscriber.routeId === record.routeId)
+    ).map(billFixture);
+  });
+  db.payment.groupBy.mockResolvedValue([]);
+  db.meterReading.count.mockResolvedValue(0);
+  db.meterReading.findMany.mockResolvedValue([]);
+  db.subscription.findMany.mockResolvedValue([]);
+});
+
+describe("Service and route authorization boundaries", () => {
+  const matrix: Array<{ role: Role; generate: boolean; bills: boolean; record: boolean; payments: boolean; dashboard: boolean }> = [
+    { role: "OPERATOR", generate: true, bills: true, record: false, payments: true, dashboard: true },
+    { role: "METER_READER", generate: false, bills: false, record: false, payments: false, dashboard: false },
+    { role: "PAYMENT_COLLECTOR", generate: false, bills: true, record: true, payments: true, dashboard: false },
+    { role: "SUBSCRIBER", generate: false, bills: true, record: false, payments: true, dashboard: false },
+  ];
+
+  it.each(matrix)("enforces the five permissions for $role", async ({ role, generate, bills, record, payments, dashboard }) => {
+    const actor = actors[role];
+    authMock.mockResolvedValue({ user: actor });
+    db.user.findUnique.mockResolvedValue({ ...actor, isActive: true, subscriberProfile: { isActive: true } });
+    const result = await generateBills(new Request("http://localhost/api/bills", { method: "POST", body: JSON.stringify({ billingMonth: "2026-01-01" }) }));
+    expect(result.status).toBe(generate ? 200 : 403);
+    expect(db.meterReading.findMany).toHaveBeenCalledTimes(generate ? 1 : 0);
+
+    if (bills) expect(await listBills({}, actor)).toHaveLength(role === "OPERATOR" ? 2 : 1);
+    else await expect(listBills({}, actor)).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    const request = { billId: ids.billA, amount: "10.00", idempotencyKey: "test-authorization-key" };
+    // The allowed actor reaches the bill lookup; the missing bill stops before any mutation.
+    await expect(recordPayment(actor, request, { repository })).rejects.toMatchObject(record ? { name: "PaymentNotFoundError" } : { code: "FORBIDDEN" });
+    expect(repository.withBillLock).toHaveBeenCalledTimes(record ? 1 : 0);
+    expect(repository.createPayment).not.toHaveBeenCalled();
+
+    if (payments) expect(await listPayments(actor, {}, { repository })).toHaveLength(role === "OPERATOR" ? 2 : 1);
+    else await expect(listPayments(actor, {}, { repository })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    db.bill.findMany.mockResolvedValue([]);
+    if (dashboard) expect((await getDashboard(actor, new Date("2026-01-01T00:00:00Z"))).billCounts.total).toBe(0);
+    else await expect(getDashboard(actor, new Date("2026-01-01T00:00:00Z"))).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("restricts a collector to route A for bills and payments", async () => {
+    const actor = actors.PAYMENT_COLLECTOR;
+    expect((await listBills({}, actor)).map((bill) => bill.id)).toEqual([ids.billA]);
+    expect(await listBills({ routeId: ids.routeB }, actor)).toEqual([]);
+    expect((await getBill(ids.billA, actor)).id).toBe(ids.billA);
+    await expect(getBill(ids.billB, actor)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await listPayments(actor, {}, { repository })).map((payment) => payment.id)).toEqual([ids.paymentA]);
+    await expect(listPayments(actor, { routeId: ids.routeB }, { repository })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await getPaymentById(actor, ids.paymentA, { repository })).id).toBe(ids.paymentA);
+    await expect(getPaymentById(actor, ids.paymentB, { repository })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("forbids a route A collector from recording a payment for a route B bill", async () => {
+    const paymentRepository = makePaymentRepository();
+    vi.spyOn(paymentRepository, "withBillLock").mockImplementation(async (_billId, work) => work(paymentRepository));
+    vi.spyOn(paymentRepository, "findBillForPayment").mockResolvedValue({
+      id: ids.billB,
+      billingMonth: new Date("2026-01-01T00:00:00Z"),
+      totalAmount: new Prisma.Decimal("55.00"),
+      currency: "USD",
+      status: "UNPAID",
+      subscription: {
+        id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        subscriber: {
+          id: ids.otherSubscriber,
+          routeId: ids.routeB,
+          userId: ids.otherSubscriber,
+          route: { id: ids.routeB, isActive: true },
+        },
+      },
+    });
+
+    await expect(recordPayment(actors.PAYMENT_COLLECTOR, {
+      billId: ids.billB, amount: "10.00", idempotencyKey: "route-b-payment-key",
+    }, { repository: paymentRepository })).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
+
+    expect(paymentRepository.findBillForPayment).toHaveBeenCalledWith(ids.billB);
+    expect(paymentRepository.findActiveAssignedRouteIds).toHaveBeenCalledWith(ids.collector);
+    expect(paymentRepository.createPayment).not.toHaveBeenCalled();
+    expect(paymentRepository.updateBillStatus).not.toHaveBeenCalled();
+    expect(paymentRepository.createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("prevents a subscriber from retrieving another subscriber's bill or payment", async () => {
+    const actor = actors.SUBSCRIBER;
+    expect((await getBill(ids.billA, actor)).id).toBe(ids.billA);
+    await expect(getBill(ids.billB, actor)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect((await getPaymentById(actor, ids.paymentA, { repository })).id).toBe(ids.paymentA);
+    await expect(getPaymentById(actor, ids.paymentB, { repository })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
