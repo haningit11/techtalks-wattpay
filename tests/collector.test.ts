@@ -1,8 +1,12 @@
+/* @vitest-environment jsdom */
+
 import { createElement } from "react";
 import type { FormEventHandler } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import CollectorPage from "@/app/collector/page";
 import BillSelection from "@/components/features/payments/BillSelection";
 import PaymentForm from "@/components/features/payments/PaymentForm";
 import PaymentHistory from "@/components/features/payments/PaymentHistory";
@@ -10,6 +14,9 @@ import ReceiptDetails from "@/components/features/payments/ReceiptDetails";
 
 import type { CollectorBill } from "@/components/features/payments/BillSelection";
 import type { PaymentHistoryRecord } from "@/components/features/payments/PaymentHistory";
+
+vi.mock("@/styles/collector.css", () => ({}));
+vi.mock("@/server/auth/actions", () => ({ logoutAction: vi.fn() }));
 
 const formatMoney = (
   amount: string | number,
@@ -480,5 +487,186 @@ describe("Collector - ReceiptDetails", () => {
     );
 
     expect(html).toContain("Not available");
+  });
+});
+
+const workspaceBill = {
+  id: "workspace-bill-1",
+  billingMonth: "2026-03",
+  status: "UNPAID",
+  subscriber: { id: "workspace-subscriber-1", fullName: "Assigned Subscriber", address: "Assigned Address" },
+  route: { id: "assigned-route", name: "Assigned Route" },
+  amperageSnapshot: "5",
+  previousReadingSnapshot: "100",
+  currentReadingSnapshot: "200",
+  consumptionKwh: "100",
+  ratePerKwh: "0.45",
+  energyCharge: "45.00",
+  fixedFee: "10.00",
+  totalAmount: "55.00",
+  paidAmount: "0.00",
+  outstandingAmount: "55.00",
+  currency: "USD",
+};
+
+const pendingStorageKey = "wattpay:collector:pending-payment";
+
+function response(data: unknown, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, json: async () => data } as Response;
+}
+
+describe("Collector workspace interactions", () => {
+  afterEach(() => {
+    cleanup();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows loading until assigned bills and payment history finish loading", async () => {
+    let resolveBills!: (value: Response) => void;
+    let resolvePayments!: (value: Response) => void;
+    vi.stubGlobal("fetch", vi.fn((url: string) => new Promise<Response>((resolve) => {
+      if (url === "/api/bills") resolveBills = resolve;
+      else if (url === "/api/payments") resolvePayments = resolve;
+    })));
+
+    render(createElement(CollectorPage));
+    expect(screen.getByText("Loading your assigned bills and payment history...")).toBeTruthy();
+    resolveBills(response({ success: true, data: [workspaceBill] }));
+    await screen.findAllByText("Assigned Subscriber");
+    expect(screen.getByText("Loading payment history...")).toBeTruthy();
+    resolvePayments(response({ success: true, data: [] }));
+    await screen.findByText("No payment history");
+    expect(screen.queryByText("Loading your assigned bills and payment history...")).toBeNull();
+  });
+
+  it("shows the empty workspace when no assigned-route bills are returned", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ success: true, data: [] })));
+    render(createElement(CollectorPage));
+    expect(await screen.findByText("No bills are currently available for your assigned routes.")).toBeTruthy();
+    expect(screen.queryByText("Subscriber Account")).toBeNull();
+  });
+
+  it.each([
+    ["/api/bills", 500, "Bills could not be loaded."],
+    ["/api/bills", 401, "Please sign in."],
+    ["/api/bills", 403, "You do not have permission."],
+    ["/api/payments", 500, "Payment history could not be loaded."],
+    ["/api/payments", 401, "Please sign in."],
+    ["/api/payments", 403, "You do not have permission."],
+  ])("displays the %s error response %i", async (failedUrl, status, message) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url === failedUrl
+      ? response({ success: false, error: { code: "ERROR", message } }, status)
+      : response({ success: true, data: url === "/api/bills" ? [workspaceBill] : [] })));
+    render(createElement(CollectorPage));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(message);
+    if (failedUrl === "/api/bills") expect(screen.queryByText("Subscriber Account")).toBeNull();
+  });
+
+  it("displays the API's assigned-route bills for the selected route", async () => {
+    const secondBill = {
+      ...workspaceBill,
+      id: "workspace-bill-2",
+      subscriber: { id: "workspace-subscriber-2", fullName: "Second Subscriber", address: "Second Address" },
+      route: { id: "second-route", name: "Second Route" },
+    };
+    const fetchMock = vi.fn(async (url: string) => response({
+      success: true,
+      data: url === "/api/bills" ? [workspaceBill, secondBill] : [],
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(CollectorPage));
+    expect((await screen.findAllByText("Assigned Route")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Assigned Subscriber").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Second Subscriber")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Second Route/ }));
+    expect(screen.getAllByText("Second Subscriber").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Assigned Subscriber")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/api/bills", expect.objectContaining({ method: "GET" }));
+  });
+
+  it.each([
+    [409, "OVERPAYMENT", "Payment exceeds the remaining balance."],
+    [409, "BILL_ALREADY_PAID", "This bill has already been paid in full."],
+    [403, "FORBIDDEN", "You do not have permission to perform this action."],
+  ])("retains the original payment after API error %s %s", async (status, code, message) => {
+    const posts: unknown[] = [];
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("workspace-payment-key");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/bills") return response({ success: true, data: [workspaceBill] });
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return response({ success: false, error: { code, message } }, status);
+      }
+      return response({ success: true, data: [] });
+    }));
+    render(createElement(CollectorPage));
+    await screen.findAllByText("Assigned Subscriber");
+    const amount = screen.getByLabelText(/payment amount/i) as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: "Test note" } });
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(amount.value).toBe("10");
+    expect(amount.readOnly).toBe(true);
+    const saved = JSON.parse(sessionStorage.getItem(pendingStorageKey)!);
+    expect(saved).toMatchObject({ billId: workspaceBill.id, amount: "10.00", notes: "Test note", idempotencyKey: "workspace-payment-key" });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject(saved);
+    expect((screen.getByLabelText("Search subscribers in selected route") as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it.each(["forbidden", "server error", "malformed response"])("keeps an uncertain request after a retry receives %s", async (outcome) => {
+    const posts: unknown[] = [];
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("workspace-payment-key");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/bills") return response({ success: true, data: [workspaceBill] });
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        if (posts.length === 1) throw new TypeError("Response lost");
+        if (outcome === "malformed response") {
+          const malformed = response(null, 502);
+          malformed.json = async () => { throw new SyntaxError("Invalid JSON"); };
+          return malformed;
+        }
+        return outcome === "forbidden"
+          ? response({ success: false, error: { code: "FORBIDDEN", message: "Access denied." } }, 403)
+          : response({ success: false, error: { code: "INTERNAL_ERROR", message: "Server error." } }, 500);
+      }
+      return response({ success: true, data: [] });
+    }));
+    render(createElement(CollectorPage));
+    await screen.findAllByText("Assigned Subscriber");
+    const amount = screen.getByLabelText(/payment amount/i) as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+    await screen.findByText("A network error occurred. Please retry the same payment.");
+    const saved = sessionStorage.getItem(pendingStorageKey);
+    expect(amount.value).toBe("10");
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    await screen.findByText(outcome === "forbidden" ? "Access denied." : outcome === "server error" ? "Server error." : "A network error occurred. Please retry the same payment.");
+    await waitFor(() => expect(screen.getByRole("button", { name: /record payment/i }).hasAttribute("disabled")).toBe(false));
+    expect(posts[1]).toEqual(posts[0]);
+    expect(sessionStorage.getItem(pendingStorageKey)).toBe(saved);
+    expect(amount.value).toBe("10");
+    expect(amount.readOnly).toBe(true);
+    expect(crypto.randomUUID).toHaveBeenCalledOnce();
+  });
+
+  it("calls print and keeps controls outside the receipt content", () => {
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    const { container } = render(createElement(ReceiptDetails, {
+      payment: sampleReceiptPayment, formatMoney, formatDate, onClose: vi.fn(),
+    }));
+    const printable = container.querySelector(".collector-receipt-print");
+    expect(printable).not.toBeNull();
+    expect(within(printable as HTMLElement).getByText("RCP-2026-001")).toBeTruthy();
+    expect(within(printable as HTMLElement).queryByRole("button")).toBeNull();
+    expect(within(printable as HTMLElement).queryByRole("navigation")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Print Receipt" }));
+    expect(print).toHaveBeenCalledOnce();
   });
 });
