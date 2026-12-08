@@ -656,6 +656,76 @@ describe("Collector workspace interactions", () => {
     expect(crypto.randomUUID).toHaveBeenCalledOnce();
   });
 
+  it("clears recovery and unlocks the form after a successful same-key retry", async () => {
+    const posts: unknown[] = [];
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("workspace-payment-key");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/bills") return response({ success: true, data: [workspaceBill] });
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        if (posts.length === 1) throw new TypeError("Response lost");
+        return response({
+          success: true,
+          data: {
+            payment: {
+              id: "payment-retry-1",
+              billId: workspaceBill.id,
+              amount: "10.00",
+              currency: "USD",
+              paymentDate: "2026-03-15T10:00:00.000Z",
+              notes: "Retry note",
+              bill: {
+                billingMonth: workspaceBill.billingMonth,
+                totalAmount: workspaceBill.totalAmount,
+                currency: workspaceBill.currency,
+                subscription: { subscriber: { id: workspaceBill.subscriber.id, fullName: workspaceBill.subscriber.fullName } },
+              },
+            },
+            receiptNumber: "RCP-RETRY-001",
+            billStatus: "PARTIALLY_PAID",
+            paidTotal: "10.00",
+            remainingBalance: "45.00",
+          },
+        });
+      }
+      return response({ success: true, data: [] });
+    }));
+
+    render(createElement(CollectorPage));
+    await screen.findAllByText("Assigned Subscriber");
+    const amount = screen.getByLabelText(/payment amount/i) as HTMLInputElement;
+    const notes = screen.getByLabelText(/notes/i) as HTMLTextAreaElement;
+    const search = screen.getByLabelText("Search subscribers in selected route") as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: "10" } });
+    fireEvent.change(notes, { target: { value: "Retry note" } });
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+
+    await screen.findByText("A network error occurred. Please retry the same payment.");
+    const saved = JSON.parse(sessionStorage.getItem(pendingStorageKey)!);
+    expect(saved).toEqual({ billId: workspaceBill.id, amount: "10.00", notes: "Retry note", idempotencyKey: "workspace-payment-key" });
+    expect(posts).toEqual([saved]);
+    expect(amount.readOnly).toBe(true);
+    expect(notes.readOnly).toBe(true);
+    expect(search.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+    await screen.findByRole("dialog", { name: "Payment Receipt" });
+    expect(posts).toEqual([saved, saved]);
+    expect(crypto.randomUUID).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(pendingStorageKey)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close Receipt" }));
+    expect(search.disabled).toBe(false);
+    expect(amount.readOnly).toBe(false);
+    expect(notes.readOnly).toBe(false);
+    expect(amount.value).toBe("");
+    expect(notes.value).toBe("");
+    fireEvent.change(amount, { target: { value: "5" } });
+    fireEvent.change(notes, { target: { value: "New note" } });
+    expect(amount.value).toBe("5");
+    expect(notes.value).toBe("New note");
+    expect((screen.getByRole("button", { name: /record payment/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("calls print and keeps controls outside the receipt content", () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
     const { container } = render(createElement(ReceiptDetails, {
