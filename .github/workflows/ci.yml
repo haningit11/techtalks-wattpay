@@ -3,7 +3,7 @@
 # Environment variable names required by this workflow (names match .env.example;
 # never store secret values in the repository):
 # - DATABASE_URL      (pooled Postgres URL; bound to E2E_DATABASE_URL during CI)
-# - DIRECT_URL        (direct/non-pooled Postgres URL for Prisma config/build)
+# - DIRECT_URL        (direct/non-pooled Postgres URL; placeholder for prisma generate during npm ci, bound to E2E_DATABASE_URL during build)
 # - AUTH_SECRET       (Auth.js signing secret; test-only dummy value in CI)
 # - AUTH_URL          (Auth.js base URL; http://127.0.0.1:3100 during local CI webServer)
 # - AUTH_TRUST_HOST   (Auth.js host trust flag; "true" in local CI webServer)
@@ -41,6 +41,10 @@ jobs:
 
       - name: Install dependencies and generate Prisma client
         run: npm ci
+        env:
+          # prisma7.config.ts evaluates env("DIRECT_URL") during `prisma generate`;
+          # schema codegen does not open a DB connection, so keep real secrets out of npm ci.
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/wattpay_ci
 
       - name: Run ESLint
         run: npm run lint
