@@ -13,6 +13,7 @@
  *     ALLOW_DEMO_SEED=true
  *     DEMO_DATABASE_HOST=<the ep-... address of the demo branch>
  *     DEMO_PASSWORD=<at least 12 characters>
+ * *     SEED_DEMO_PASSWORD=<at least 12 characters, for the Sprint 1 accounts>
  *     DATABASE_URL and DIRECT_URL both pointing to the demo branch
  *   Safety: it refuses to run if a link points to another host or database name,
  *   if the seed and the app services are not connected to the same database, or if
