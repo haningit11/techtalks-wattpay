@@ -1,0 +1,89 @@
+# CI workflow for WattPay (SCRUM-129 / 4.1)
+#
+# Environment variable names required by this workflow (names match .env.example;
+# never store secret values in the repository):
+# - DATABASE_URL      (pooled Postgres URL; bound to E2E_DATABASE_URL during CI)
+# - DIRECT_URL        (direct/non-pooled Postgres URL; placeholder for prisma generate during npm ci, bound to E2E_DATABASE_URL during build)
+# - AUTH_SECRET       (Auth.js signing secret; test-only dummy value in CI)
+# - AUTH_URL          (Auth.js base URL; http://127.0.0.1:3100 during local CI webServer)
+# - AUTH_TRUST_HOST   (Auth.js host trust flag; "true" in local CI webServer)
+# - E2E_DATABASE_URL  (GitHub Actions repository secret -> migrated Neon e2e branch; never Vercel)
+# - E2E_BASE_URL      (optional live URL for read-only deployed checks; unset in standard CI)
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-e2e-database
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Lint, Type-Check, Test, Build & E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies and generate Prisma client
+        run: npm ci
+        env:
+          # prisma7.config.ts evaluates env("DIRECT_URL") during `prisma generate`;
+          # schema codegen does not open a DB connection, so keep real secrets out of npm ci.
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/wattpay_ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript type check
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+
+      - name: Run unit tests
+        run: npm run test
+
+      - name: Build Next.js production bundle
+        run: npm run build
+        env:
+          DATABASE_URL: ${{ secrets.E2E_DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.E2E_DATABASE_URL }}
+          AUTH_SECRET: ci-test-auth-secret-minimum-32-chars-wattpay
+          AUTH_TRUST_HOST: "true"
+          AUTH_URL: http://127.0.0.1:3100
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite
+        run: npm run test:e2e
+        env:
+          E2E_DATABASE_URL: ${{ secrets.E2E_DATABASE_URL }}
+          AUTH_SECRET: ci-test-auth-secret-minimum-32-chars-wattpay
+          AUTH_TRUST_HOST: "true"
+          AUTH_URL: http://127.0.0.1:3100
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
