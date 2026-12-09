@@ -1,9 +1,10 @@
 
 "use client";
 
-import { useActionState, useState } from "react";
+import { Suspense, useActionState, useState } from "react";
 import { loginAction } from "@/server/auth/actions";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Zap,
   Eye,
@@ -14,7 +15,14 @@ import {
 import Input from "@/ui/components/forms/Input";
 import Button from "@/ui/components/actions/Button";
 import IconButton from "@/ui/components/actions/IconButton";
+import Alert from "@/ui/components/feedback/Alert";
 import "@/styles/login.css";
+
+function SignedOutNotice() {
+  const searchParams = useSearchParams();
+  if (searchParams.get("signedOut") !== "1") return null;
+  return <Alert variant="info" message="You have been signed out." className="mb-5" />;
+}
 
 export default function LoginPage() {
   const [loginState, formAction, pending] = useActionState(loginAction, {});
@@ -89,6 +97,10 @@ export default function LoginPage() {
               Sign in to your WattPay account to continue.
             </p>
           </div>
+
+          <Suspense fallback={null}>
+            <SignedOutNotice />
+          </Suspense>
 
           {/* Login form */}
           <form
