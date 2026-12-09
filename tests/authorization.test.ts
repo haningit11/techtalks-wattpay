@@ -270,6 +270,10 @@ describe("Service and route authorization boundaries", () => {
     await expect(recordPayment(actor, request, { repository })).rejects.toMatchObject(record ? { name: "PaymentNotFoundError" } : { code: "FORBIDDEN" });
     expect(repository.withBillLock).toHaveBeenCalledTimes(record ? 1 : 0);
     expect(repository.createPayment).not.toHaveBeenCalled();
+    if (!record) {
+      expect(repository.updateBillStatus).not.toHaveBeenCalled();
+      expect(repository.createAuditLog).not.toHaveBeenCalled();
+    }
 
     if (payments) expect(await listPayments(actor, {}, { repository })).toHaveLength(role === "OPERATOR" ? 2 : 1);
     else await expect(listPayments(actor, {}, { repository })).rejects.toMatchObject({ code: "FORBIDDEN" });
