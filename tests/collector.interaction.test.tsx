@@ -19,8 +19,10 @@ import {
 } from "vitest";
 
 import CollectorPage from "@/app/collector/page";
+import { CollectorIdentityProvider } from "@/components/features/payments/CollectorIdentity";
 
 vi.mock("@/styles/collector.css", () => ({}));
+vi.mock("@/server/auth/actions", () => ({ logoutAction: vi.fn() }));
 
 const STORAGE_KEY = "wattpay:collector:pending-payment";
 const RECEIPT_NUMBER = "RCP-202612-INTERACTION-001";
@@ -187,6 +189,99 @@ describe("Collector payment interaction", () => {
     sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("shows the collector identity and logout in the workspace header", () => {
+    render(<CollectorIdentityProvider name="Nadia Haddad"><CollectorPage /></CollectorIdentityProvider>);
+    expect(screen.getByText("Signed in as Nadia Haddad")).not.toBeNull();
+    expect(screen.getByLabelText("Nadia Haddad")).not.toBeNull();
+    expect(screen.getByText("Online")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Log out" })).not.toBeNull();
+  });
+
+  it("keeps full subscriber IDs searchable and accessible", async () => {
+    render(<CollectorPage />);
+    const row = await screen.findByRole("button", { name: /Subscriber ID: interaction-subscriber-1/i });
+    expect(row.textContent).toContain("Test Address");
+    fireEvent.change(screen.getByLabelText("Search subscribers in selected route"), { target: { value: sampleBill.subscriber.id } });
+    expect(screen.getByRole("button", { name: /Subscriber ID: interaction-subscriber-1/i })).not.toBeNull();
+  });
+
+  it("synchronizes the selection and clears payment drafts when search changes", async () => {
+    const other = { ...sampleBill, id: "bill-2", subscriber: { ...sampleBill.subscriber, id: "subscriber-2", fullName: "Second Subscriber", address: "Other Address" } };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/bills") return apiResponse({ success: true, data: [sampleBill, other] });
+      if (String(input) === "/api/payments") return apiResponse({ success: true, data: [] });
+      throw new Error("Unexpected request");
+    });
+    render(<CollectorPage />);
+    await screen.findByText("2 shown");
+    fireEvent.change(screen.getByLabelText(/payment amount/i), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: "private draft" } });
+    const searchInput = screen.getByLabelText("Search subscribers in selected route");
+    fireEvent.change(searchInput, { target: { value: "Second Subscriber" } });
+    expect(screen.getByText("1 shown")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Subscriber ID: subscriber-2/i }).getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByLabelText(/payment amount/i) as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(/notes/i) as HTMLTextAreaElement).value).toBe("");
+    fireEvent.change(searchInput, { target: { value: "no match" } });
+    expect(screen.getByText("0 shown")).not.toBeNull();
+    expect(screen.getByText("No subscriber selected")).not.toBeNull();
+    expect(screen.queryByText("Subscriber Account")).toBeNull();
+    fireEvent.change(searchInput, { target: { value: "Second Subscriber" } });
+    expect(screen.getByText("1 shown")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Subscriber ID: subscriber-2/i }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("combines search with positive outstanding balances and excludes paid bills", async () => {
+    const partial = { ...sampleBill, id: "partial-bill", status: "PARTIALLY_PAID", paidAmount: "40.00", outstandingAmount: "60.00", subscriber: { ...sampleBill.subscriber, id: "partial-id", fullName: "Partial Person", address: "Cedar Street" } };
+    const paid = { ...sampleBill, id: "paid-bill", status: "PAID", paidAmount: "100.00", outstandingAmount: "0.00", subscriber: { ...sampleBill.subscriber, id: "paid-id", fullName: "Paid Person", address: "Olive Street" } };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/bills") return apiResponse({ success: true, data: [sampleBill, partial, paid] });
+      if (String(input) === "/api/payments") return apiResponse({ success: true, data: [] });
+      throw new Error("Unexpected request");
+    });
+    render(<CollectorPage />);
+    await screen.findByText("3 shown");
+    fireEvent.click(screen.getByRole("button", { name: "Outstanding" }));
+    expect(screen.getByText("2 shown")).not.toBeNull();
+    expect(screen.getByRole("button", { name: /Subscriber ID: partial-id/i })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Subscriber ID: paid-id/i })).toBeNull();
+    const searchInput = screen.getByLabelText("Search subscribers in selected route");
+    for (const query of ["partial person", "partial-id", "cedar street"]) {
+      fireEvent.change(searchInput, { target: { value: query } });
+      expect(screen.getByText("1 shown")).not.toBeNull();
+      expect(screen.getByRole("button", { name: /Subscriber ID: partial-id/i }).getAttribute("aria-pressed")).toBe("true");
+    }
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: /Subscriber ID: partial-id/i }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(searchInput, { target: { value: "olive" } });
+    expect(screen.getByText("0 shown")).not.toBeNull();
+    expect(screen.queryByText("Subscriber Account")).toBeNull();
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByText("2 shown")).not.toBeNull();
+  });
+
+  it("keeps a pending payment visible and locks filtering until the original retry", async () => {
+    render(<CollectorPage />);
+    await screen.findAllByText("Test Subscriber");
+    fireEvent.click(screen.getByRole("button", { name: "Outstanding" }));
+    const searchInput = screen.getByLabelText("Search subscribers in selected route") as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: "Test" } });
+    fireEvent.change(screen.getByLabelText(/payment amount/i), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: "Interaction retry test" } });
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+    await screen.findAllByText(/network error occurred/i);
+    expect(searchInput.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Outstanding" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(searchInput, { target: { value: "no match" } });
+    fireEvent.click(screen.getByRole("button", { name: "Outstanding" }));
+    expect(screen.getByText("1 shown")).not.toBeNull();
+    expect((screen.getByLabelText(/payment amount/i) as HTMLInputElement).value).toBe("10");
+    expect(JSON.parse(sessionStorage.getItem(STORAGE_KEY)!)).toMatchObject({ billId: sampleBill.id, amount: "10.00", idempotencyKey: "interaction-idempotency-key" });
+    fireEvent.click(screen.getByRole("button", { name: /record payment/i }));
+    await screen.findByText(RECEIPT_NUMBER);
+    expect(postAttempts[1]).toEqual(postAttempts[0]);
   });
 
   it("retries with the same idempotency key and displays the receipt and updated balance", async () => {
