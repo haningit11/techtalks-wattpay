@@ -13,7 +13,7 @@
  *     ALLOW_DEMO_SEED=true
  *     DEMO_DATABASE_HOST=<the ep-... address of the demo branch>
  *     DEMO_PASSWORD=<at least 12 characters>
- * *     SEED_DEMO_PASSWORD=<at least 12 characters, for the Sprint 1 accounts>
+ *     SEED_DEMO_PASSWORD=<at least 12 characters, for the Sprint 1 accounts>
  *     DATABASE_URL and DIRECT_URL both pointing to the demo branch
  *   Safety: it refuses to run if a link points to another host or database name,
  *   if the seed and the app services are not connected to the same database, or if
@@ -631,6 +631,23 @@ async function assertOnlyDemoUsers(): Promise<void> {
       `Refusing to seed demo history: this database has ${otherUsers} user(s) without a @wattpay.local or @wattpay.test email, so it may contain real data.`,
     );
   }
+
+  // Subscribers do not always have a login, so the email check above cannot see them.
+  // Only S1-S5 and the seed's own demo subscribers may exist in the demo database.
+  const knownSubscriberIds = [
+    ...ids.subscribers,
+    ...buildDemoSubscribers().map((sub) => sub.subscriberId),
+  ];
+  const otherSubscribers = await prisma.subscriber.count({
+    where: { id: { notIn: knownSubscriberIds } },
+  });
+
+  if (otherSubscribers > 0) {
+    throw new Error(
+      `Refusing to seed demo history: this database has ${otherSubscribers} subscriber(s) that are not S1-S5 or demo subscribers ` +
+        "(with or without a login), so it may contain real data. Reset the demo branch first.",
+    );
+  }
 }
 
 // The four demo accounts (guide section 12) use their own password, never committed.
@@ -1003,6 +1020,9 @@ async function seedDemoHistory(): Promise<void> {
               consumptionKwh: consumption,
               status: "RESOLVED",
               flagReason: "Reading is lower than the previous reading.",
+              reviewedByUserId: ids.demoOperator,
+              reviewedAt: new Date(Date.UTC(2026, 11, 3 + (sub.index % 3), 11, 0, 0)),
+              reviewNote: "Meter re-checked on site; corrected reading confirmed.",
               submittedByUserId: ids.demoReader,
             },
           });
