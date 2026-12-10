@@ -1654,3 +1654,187 @@ describe("Payment API route handlers (SCRUM-106)", () => {
     expect(readerListRes.status).toBe(403);
   });
 });
+
+describe("Payment balance transitions and boundaries (SCRUM-153)", () => {
+  it("settles an UNPAID bill in one exact full payment and blocks subsequent payments", async () => {
+    const repository = createStatefulRepository(sharedStore);
+
+    const full = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill1, amount: "46.00", idempotencyKey: "scrum153-exact-full" },
+      { repository, now: () => new Date("2026-12-03T09:00:00.000Z") },
+    );
+
+    expect(full.replayed).toBe(false);
+    expect(full.billStatus).toBe(BillStatus.PAID);
+    expect(full.payment.bill.status).toBe(BillStatus.PAID);
+    expect(full.paidTotal.toFixed(2)).toBe("46.00");
+    expect(full.remainingBalance.toFixed(2)).toBe("0.00");
+    expect(sharedStore.bills.get(IDS.bill1)?.status).toBe(BillStatus.PAID);
+    expect(sharedStore.payments).toHaveLength(1);
+    expect(sharedStore.auditLogs).toHaveLength(1);
+
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "0.01", idempotencyKey: "scrum153-after-full" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "BILL_ALREADY_PAID",
+    );
+    expect(sharedStore.payments).toHaveLength(1);
+    expect(sharedStore.auditLogs).toHaveLength(1);
+  });
+
+  it("rejects an initial payment above an UNPAID bill balance while keeping the bill untouched", async () => {
+    const repository = createStatefulRepository(sharedStore);
+
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill1, amount: "46.01", idempotencyKey: "scrum153-unpaid-over" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "OVERPAYMENT",
+    );
+
+    expect(sharedStore.bills.get(IDS.bill1)?.status).toBe(BillStatus.UNPAID);
+    expect(sharedStore.payments).toHaveLength(0);
+    expect(sharedStore.auditLogs).toHaveLength(0);
+
+    const exact = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill1, amount: "46.00", idempotencyKey: "scrum153-unpaid-exact-after" },
+      { repository },
+    );
+
+    expect(exact.billStatus).toBe(BillStatus.PAID);
+    expect(exact.remainingBalance.toFixed(2)).toBe("0.00");
+    expect(sharedStore.payments).toHaveLength(1);
+    expect(sharedStore.auditLogs).toHaveLength(1);
+  });
+
+  it("tracks running balance across multiple partial payments, rejects over-balance mid-cycle, and settles on exact final amount", async () => {
+    sharedStore.bills.set(
+      IDS.bill3,
+      makeBill({ id: IDS.bill3, totalAmount: new Prisma.Decimal("100.00"), routeId: IDS.routeA }),
+    );
+    const repository = createStatefulRepository(sharedStore);
+
+    const p1 = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill3, amount: "25.50", idempotencyKey: "scrum153-svc-p1" },
+      { repository },
+    );
+    expect(p1.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(p1.paidTotal.toFixed(2)).toBe("25.50");
+    expect(p1.remainingBalance.toFixed(2)).toBe("74.50");
+
+    const p2 = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill3, amount: "24.50", idempotencyKey: "scrum153-svc-p2" },
+      { repository },
+    );
+    expect(p2.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(p2.paidTotal.toFixed(2)).toBe("50.00");
+    expect(p2.remainingBalance.toFixed(2)).toBe("50.00");
+
+    const p3 = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill3, amount: "30.25", idempotencyKey: "scrum153-svc-p3" },
+      { repository },
+    );
+    expect(p3.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(p3.paidTotal.toFixed(2)).toBe("80.25");
+    expect(p3.remainingBalance.toFixed(2)).toBe("19.75");
+
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "19.76", idempotencyKey: "scrum153-svc-over" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "OVERPAYMENT",
+    );
+    expect(sharedStore.bills.get(IDS.bill3)?.status).toBe(BillStatus.PARTIALLY_PAID);
+    expect(sharedStore.payments).toHaveLength(3);
+    expect(sharedStore.auditLogs).toHaveLength(3);
+
+    const p4 = await recordPayment(
+      USERS.collectorA,
+      { billId: IDS.bill3, amount: "19.75", idempotencyKey: "scrum153-svc-final" },
+      { repository },
+    );
+    expect(p4.billStatus).toBe(BillStatus.PAID);
+    expect(p4.paidTotal.toFixed(2)).toBe("100.00");
+    expect(p4.remainingBalance.toFixed(2)).toBe("0.00");
+    expect(sharedStore.bills.get(IDS.bill3)?.status).toBe(BillStatus.PAID);
+    expect(sharedStore.payments).toHaveLength(4);
+    expect(sharedStore.auditLogs).toHaveLength(4);
+    expect(new Set(sharedStore.payments.map((payment) => payment.receiptNumber)).size).toBe(4);
+
+    await expect(
+      recordPayment(
+        USERS.collectorA,
+        { billId: IDS.bill3, amount: "0.01", idempotencyKey: "scrum153-svc-after-paid" },
+        { repository },
+      ),
+    ).rejects.toSatisfy(
+      (err) => err instanceof PaymentConflictError && err.reason === "BILL_ALREADY_PAID",
+    );
+  });
+
+  it("enforces partial totals, over-balance rejection, and exact final settlement via POST /api/payments", async () => {
+    mockAuth.mockResolvedValue({ user: USERS.collectorA });
+
+    const postPayment = (amount: string, idempotencyKey: string) =>
+      postPaymentHandler(
+        new Request("http://localhost/api/payments", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ billId: IDS.bill1, amount, idempotencyKey }),
+        }),
+      );
+
+    const p1Res = await postPayment("15.00", "scrum153-api-p1");
+    expect(p1Res.status).toBe(201);
+    const p1Json = await p1Res.json();
+    expect(p1Json.data.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(p1Json.data.paidTotal).toBe("15.00");
+    expect(p1Json.data.remainingBalance).toBe("31.00");
+
+    const p2Res = await postPayment("15.00", "scrum153-api-p2");
+    expect(p2Res.status).toBe(201);
+    const p2Json = await p2Res.json();
+    expect(p2Json.data.billStatus).toBe(BillStatus.PARTIALLY_PAID);
+    expect(p2Json.data.paidTotal).toBe("30.00");
+    expect(p2Json.data.remainingBalance).toBe("16.00");
+
+    const overRes = await postPayment("16.01", "scrum153-api-over");
+    expect(overRes.status).toBe(409);
+    expect((await overRes.json()).error.code).toBe("OVERPAYMENT");
+    expect(sharedStore.bills.get(IDS.bill1)?.status).toBe(BillStatus.PARTIALLY_PAID);
+    expect(sharedStore.payments).toHaveLength(2);
+
+    const finalRes = await postPayment("16.00", "scrum153-api-final");
+    expect(finalRes.status).toBe(201);
+    const finalJson = await finalRes.json();
+    expect(finalJson.data.billStatus).toBe(BillStatus.PAID);
+    expect(finalJson.data.paidTotal).toBe("46.00");
+    expect(finalJson.data.remainingBalance).toBe("0.00");
+    expect(
+      new Set([
+        p1Json.data.receiptNumber as string,
+        p2Json.data.receiptNumber as string,
+        finalJson.data.receiptNumber as string,
+      ]).size,
+    ).toBe(3);
+
+    const afterPaidRes = await postPayment("0.01", "scrum153-api-after-paid");
+    expect(afterPaidRes.status).toBe(409);
+    expect((await afterPaidRes.json()).error.code).toBe("BILL_ALREADY_PAID");
+  });
+});

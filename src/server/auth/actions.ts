@@ -81,8 +81,8 @@ export async function loginAction(
 
 /**
  * Server Action that signs out the current user via Auth.js, clears the session
- * cookie, and redirects to `/login` (safe even when no session exists — TDD API-02).
+ * cookie, and redirects to `/login` with a signed-out notice (safe even when no session exists — TDD API-02).
  */
 export async function logoutAction(): Promise<void> {
-  await signOut({ redirectTo: "/login" });
+  await signOut({ redirectTo: "/login?signedOut=1" });
 }

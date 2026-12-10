@@ -236,13 +236,13 @@ describe("Sign-out and cache-control behavior (SCRUM-39, TDD API-02 / T-12)", ()
     });
   });
 
-  it("logoutAction delegates to Auth.js signOut and redirects to /login", async () => {
+  it("logoutAction delegates to Auth.js signOut and redirects to login with a signed-out notice", async () => {
     mockSignOut.mockClear();
 
     await logoutAction();
 
     expect(mockSignOut).toHaveBeenCalledTimes(1);
-    expect(mockSignOut).toHaveBeenCalledWith({ redirectTo: "/login" });
+    expect(mockSignOut).toHaveBeenCalledWith({ redirectTo: "/login?signedOut=1" });
   });
 });
 
