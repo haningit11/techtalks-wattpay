@@ -9,13 +9,9 @@ import { BillFilters } from "@/components/features/bills/BillFilters";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-// admin/layout.tsx already sends non-Operators away.
-// This page checks again so it can show a clear message instead of a blank screen.
-export default async function BillsAdminPage({ searchParams }: { searchParams: SearchParams }) {
-  const session = await auth();
-  const user = session?.user as { id?: string; role?: string } | undefined;
-  const isOperator = Boolean(user?.id) && user?.role === "OPERATOR";
-
+// The page itself stays synchronous (needed for cacheComponents).
+// Everything that reads live data (login, database) happens inside <Suspense>.
+export default function BillsAdminPage({ searchParams }: { searchParams: SearchParams }) {
   return (
     <main className="wp-container py-8 sm:py-10">
       <header className="wp-page-header">
@@ -26,27 +22,19 @@ export default async function BillsAdminPage({ searchParams }: { searchParams: S
           </p>
         </div>
       </header>
-
-      {!isOperator ? (
-        // UNAUTHORIZED state
-        <StateMessage title="You do not have access to this page">
-          Only Operators can generate and review bills. Please sign in with an Operator account.
-        </StateMessage>
-      ) : (
-        <div className="grid gap-8">
-          <BillGenerationPanel />
-          {/* LOADING state while the bills arrive */}
-          <Suspense
-            fallback={
-              <p className="wp-text-secondary" role="status" aria-live="polite">
-                Loading bills…
-              </p>
-            }
-          >
-            <BillsList searchParams={searchParams} actor={{ id: user!.id!, role: user!.role! }} />
-          </Suspense>
-        </div>
-      )}
+      <div className="grid gap-8">
+        <BillGenerationPanel />
+        {/* LOADING state while the bills arrive */}
+        <Suspense
+          fallback={
+            <p className="wp-text-secondary" role="status" aria-live="polite">
+              Loading bills…
+            </p>
+          }
+        >
+          <BillsList searchParams={searchParams} />
+        </Suspense>
+      </div>
     </main>
   );
 }
@@ -56,14 +44,21 @@ function first(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-async function BillsList({
-  searchParams,
-  actor,
-}: {
-  searchParams: SearchParams;
-  actor: { id: string; role: string };
-}) {
+async function BillsList({ searchParams }: { searchParams: SearchParams }) {
   await connection();
+
+  // admin/layout.tsx already sends non-Operators away; this shows a clear message just in case
+  const session = await auth();
+  const user = session?.user as { id?: string; role?: string } | undefined;
+  if (!user?.id || user.role !== "OPERATOR") {
+    // UNAUTHORIZED state
+    return (
+      <StateMessage title="You do not have access to these bills">
+        Only Operators can review bills. Please sign in with an Operator account.
+      </StateMessage>
+    );
+  }
+
   const params = await searchParams;
   const month = first(params.month) || undefined; // "2026-11" from the month picker
   const status = first(params.status) || undefined;
@@ -76,9 +71,10 @@ async function BillsList({
   let bills: Awaited<ReturnType<typeof listBills>> = [];
   if (filter.success) {
     try {
-      bills = await listBills(filter.data, actor);
-    } catch {
-      // ERROR state
+      bills = await listBills(filter.data, { id: user.id, role: user.role });
+    } catch (error) {
+      console.error("Failed to load bills:", error); // real error, server side only
+      // ERROR state (generic message for the user)
       return (
         <section className="grid gap-4">
           <h2 className="text-xl">Generated bills</h2>
