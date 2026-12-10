@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { connection } from "next/server";
 import { auth } from "@/auth";
 import { listBuildings } from "@/server/services/building.service";
 import {
@@ -12,12 +13,9 @@ import { RouteForm } from "@/components/features/routes/RouteForm";
 import { RouteTable } from "@/components/features/routes/RouteTable";
 import { AssignmentForm } from "@/components/features/routes/AssignmentForm";
 
-// admin/layout.tsx already sends non-Operators away.
-// This page checks again so it can show a clear message instead of a blank screen.
-export default async function RoutesAdminPage() {
-  const session = await auth();
-  const role = (session?.user as { role?: string } | undefined)?.role;
-
+// The page itself stays synchronous (needed for cacheComponents).
+// Everything that reads live data (login, database) happens inside <Suspense>.
+export default function RoutesAdminPage() {
   return (
     <main className="wp-container py-8 sm:py-10">
       <header className="wp-page-header">
@@ -29,29 +27,36 @@ export default async function RoutesAdminPage() {
         </div>
       </header>
 
-      {role !== "OPERATOR" ? (
-        // UNAUTHORIZED state
-        <StateMessage title="You do not have access to this page">
-          Only Operators can manage buildings, routes and staff assignments. Please sign in with
-          an Operator account.
-        </StateMessage>
-      ) : (
-        // LOADING state while the data arrives
-        <Suspense
-          fallback={
-            <p className="wp-text-secondary" role="status" aria-live="polite">
-              Loading…
-            </p>
-          }
-        >
-          <RoutesContent />
-        </Suspense>
-      )}
+      {/* LOADING state while the data arrives */}
+      <Suspense
+        fallback={
+          <p className="wp-text-secondary" role="status" aria-live="polite">
+            Loading…
+          </p>
+        }
+      >
+        <RoutesContent />
+      </Suspense>
     </main>
   );
 }
 
 async function RoutesContent() {
+  await connection();
+
+  // admin/layout.tsx already sends non-Operators away; this shows a clear message just in case
+  const session = await auth();
+  const role = (session?.user as { role?: string } | undefined)?.role;
+  if (role !== "OPERATOR") {
+    // UNAUTHORIZED state
+    return (
+      <StateMessage title="You do not have access to this page">
+        Only Operators can manage buildings, routes and staff assignments. Please sign in with an
+        Operator account.
+      </StateMessage>
+    );
+  }
+
   // Load everything at the same time, straight from the database (server side)
   let data;
   try {
@@ -61,8 +66,9 @@ async function RoutesContent() {
       listAssignments(),
       listAssignableStaff(),
     ]);
-  } catch {
-    // ERROR state
+  } catch (error) {
+    console.error("Failed to load buildings and routes:", error); // real error, server side only
+    // ERROR state (generic message for the user)
     return (
       <StateMessage title="Something went wrong">
         Buildings and routes could not be loaded. Please refresh the page. If it keeps happening,
@@ -103,16 +109,22 @@ async function RoutesContent() {
 
       <section className="grid gap-4">
         <h2 className="text-xl">Staff assignments</h2>
-        {activeRoutes.length === 0 || staff.length === 0 ? (
-          <EmptyMessage>
-            {activeRoutes.length === 0
-              ? "Add an active route before assigning staff."
-              : "No Meter Readers or Payment Collectors exist yet."}
-          </EmptyMessage>
+        {staff.length === 0 ? (
+          <EmptyMessage>No Meter Readers or Payment Collectors exist yet.</EmptyMessage>
+        ) : activeRoutes.length === 0 && assignments.length === 0 ? (
+          <EmptyMessage>Add an active route before assigning staff.</EmptyMessage>
         ) : (
-          <div className="overflow-x-auto">
-            <AssignmentForm staff={staff} routes={activeRoutes} assignments={assignments} />
-          </div>
+          <>
+            {activeRoutes.length === 0 && (
+              <EmptyMessage>
+                All routes are inactive. Existing assignments are still shown; activate a route to
+                add new ones.
+              </EmptyMessage>
+            )}
+            <div className="overflow-x-auto">
+              <AssignmentForm staff={staff} routes={activeRoutes} assignments={assignments} />
+            </div>
+          </>
         )}
       </section>
     </div>
