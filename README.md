@@ -76,24 +76,26 @@ The frontend and backend are part of one Next.js application. There is no separa
    cd techtalks-wattpay
    ```
 
-2. Install the exact dependencies:
+2. Copy [`.env.example`](.env.example) to `.env` and fill in the values for your own authorized development environment. Prisma's named configuration and the seed load `.env` through `dotenv/config`; do not use production/demo credentials for local development.
+
+3. Install the exact dependencies:
 
    ```bash
    npm ci
    ```
 
-3. Copy `.env.example` to `.env.local` and fill in the values for your own authorized development environment. Do not use production/demo credentials for local development.
+   The `postinstall` script runs `prisma generate`. To use the named Prisma configuration explicitly when regenerating the client, run `npx prisma generate --config prisma7.config.ts`.
 
-4. Check migration status:
+4. Check migration status against your authorized development database:
 
    ```bash
-   npx prisma migrate status
+   npx prisma migrate status --config prisma7.config.ts
    ```
 
 5. Apply approved migrations only when instructed by the database maintainer:
 
    ```bash
-   npx prisma migrate deploy
+   npx prisma migrate deploy --config prisma7.config.ts
    ```
 
 6. Start the development server:
@@ -104,11 +106,11 @@ The frontend and backend are part of one Next.js application. There is no separa
 
 7. Open [http://localhost:3000](http://localhost:3000).
 
-The project has a Prisma `postinstall` script that generates Prisma Client during `npm ci`. If you need to regenerate it manually, run `npx prisma generate`.
+Next.js also loads `.env.local` for local application settings. Prisma's `dotenv/config` does not automatically load `.env.local`; keep the values needed by Prisma CLI and the seed in `.env` or supply them through the process environment. Both files are local and must not be committed.
 
 ## Environment variables
 
-Use the committed [`.env.example`](.env.example) as the canonical list of variable names. Copy it to `.env.local` and provide values privately. Never commit `.env.local`, credentials, passwords, database URLs or secret values.
+The committed [`.env.example`](.env.example) currently lists the database, authentication and original seed variables. The merged demo seed and E2E configuration also use the variables below; updates to `.env.example` are owned by Aleen. Provide values privately and never commit `.env`, `.env.local`, credentials, passwords, database URLs or secret values.
 
 | Variable | Purpose |
 |---|---|
@@ -120,9 +122,12 @@ Use the committed [`.env.example`](.env.example) as the canonical list of variab
 | `DEMO_DATABASE_HOST` | Expected hostname of the dedicated demo Neon branch; no credentials. |
 | `DEMO_PASSWORD` | Password for the four extended demo accounts; never commit it. |
 | `E2E_DATABASE_URL` | Dedicated isolated Neon E2E database. Never point it at production/demo data. |
-| `E2E_BASE_URL` | Optional deployed URL for read-only E2E verification. When set, Playwright targets that URL. |
+| `E2E_BASE_URL` | Optional deployed target URL. When set, Playwright targets that URL; see the current test limitations below. |
+| `E2E_PORT` | Optional local Playwright server port; defaults to `3100`. |
+| `E2E_TEST_PASSWORD` | Optional password for local E2E fixture accounts; used by the test fixtures. |
+| `AUTH_URL`, `AUTH_TRUST_HOST` | Auth.js URL and trusted-host settings used by CI and the local Playwright server; coordinate deployment values with the deployment owner. |
 
-The extended demo-seed variables are subject to the final reviewed and merged seed implementation. Check the current `.env.example` and the seed instructions before running any seed command. The CI workflow also injects its own test-only Auth.js URL/host settings; do not copy CI dummy values into a deployed environment.
+The merged extended seed requires its demo variables in addition to the original seed password. Check the safety instructions in `prisma/seed.ts` before running any seed command. The CI workflow also injects its own test-only Auth.js URL/host settings; do not copy CI dummy values into a deployed environment.
 
 ### Database safety
 
@@ -131,7 +136,7 @@ The extended demo-seed variables are subject to the final reviewed and merged se
 - The Vercel production deployment is intended to use the dedicated `demo` Neon branch with synthetic demonstration data only; this must be verified before treating the live environment as ready.
 - Never run E2E tests against the demo/production database.
 - Never run `prisma migrate reset` or `prisma db push` against established shared or live environments.
-- The approved migration command is `prisma migrate deploy`, coordinated by the database maintainer.
+- The approved migration command is `npx prisma migrate deploy --config prisma7.config.ts`, coordinated by the database maintainer.
 - Never paste secret values into GitHub, Jira, Notion or chat.
 
 ## Commands
@@ -146,9 +151,13 @@ The extended demo-seed variables are subject to the final reviewed and merged se
 | `npx tsc --noEmit` | Run the TypeScript type check. |
 | `npm run test` | Run the Vitest unit/UI test suite. |
 | `npm run test:e2e` | Run the Playwright E2E suite; requires an explicit isolated E2E target. |
-| `npx prisma generate` | Generate Prisma Client. |
-| `npx prisma migrate status` | Inspect database migration status. |
-| `npx prisma migrate deploy` | Apply committed migrations, only when approved. |
+| `npx playwright install chromium` | Install Chromium for the Playwright projects. |
+| `npx prisma generate --config prisma7.config.ts` | Generate Prisma Client using the named configuration. |
+| `npx prisma migrate status --config prisma7.config.ts` | Inspect database migration status. |
+| `npx prisma migrate deploy --config prisma7.config.ts` | Apply committed migrations, only when approved. |
+| `npx prisma db seed --config prisma7.config.ts` | Run the seed only when requested and against an authorized database. |
+
+For local E2E runs, set `E2E_DATABASE_URL` to the isolated E2E database and install Chromium before running `npm run test:e2e`. Playwright starts the local application against that database. When `E2E_BASE_URL` is set, Playwright targets that address and does not start the local application; the current fixture-based auth and core-loop suites skip remote targets. A deployed-data check is not yet present in this branch, so setting the URL alone does not verify the live application.
 
 ## Demo accounts
 
@@ -170,7 +179,7 @@ The extended demonstration seed defines four additional accounts:
 | Payment Collector | `demo.collector@wattpay.test` |
 | Subscriber | `demo.subscriber@wattpay.test` |
 
-Passwords are supplied through environment variables and are intentionally not published here. Ask the authorized team member through a private channel. Do not run the extended demo seed until its PR has been reviewed/merged and the database safety preflight has been approved.
+Passwords are supplied through environment variables and are intentionally not published here. Ask the authorized team member through a private channel. The extended demo seed is merged; run it only when requested and after the database safety preflight has been approved.
 
 ## Application structure
 
@@ -216,16 +225,16 @@ The live deployment must be built from merged `main` and use the approved synthe
 
 The Sprint 4 Notion documentation set includes:
 
-- Project Overview
-- Objectives
-- Features
-- Technology Stack
-- Decision Log
+- [Project Overview](https://app.notion.com/p/431ca7bec94281119cd2d20b95e5fc99)
+- [Objectives](https://app.notion.com/p/431ca7bec94281bf9e54cee56d3037f7)
+- [Features](https://app.notion.com/p/431ca7bec94281aea915e81fcc4ada4a)
+- [Technology Stack](https://app.notion.com/p/431ca7bec94281bcb322f3629bb4327d)
+- [Decision Log](https://app.notion.com/p/431ca7bec942815ca070f361eea70cd1)
 - Screens
 - Setup and Demo Script
 - Release Notes — WattPay v1.0 (Draft)
 
-The overview pages and release material are being prepared in the project workspace. Add shared workspace links here once their final team-visible destination is confirmed.
+The remaining release material is being prepared in the project workspace. Add its links once their final team-visible destinations are confirmed.
 
 ## Scope and known limitations
 
