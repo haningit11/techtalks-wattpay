@@ -2,9 +2,9 @@
 
 ## Prerequisites and local setup
 
-You need Node.js 24.x, npm, Git, repository access, and an authorized personal development Neon branch with current migrations. Ask the database maintainer for access and connection details; do not use a shared or live database for ordinary development.
+You need Node.js 24.x, npm, Git, repository access, and an authorized personal development Neon branch with current migrations. Node.js 24.x is the development and GitHub Actions baseline; Vercel supports it, but verify the project's version in Vercel Project Settings. Ask the database maintainer for access and connection details; do not use a shared or live database for ordinary development.
 
-Clone the repository, enter its directory, and copy `.env.example` to `.env`. Fill in the values for your authorized environment privately. The example may not list every variable used by the current seed and E2E setup; see the [README environment table](README.md#environment-variables).
+Clone the repository, enter its directory, and copy `.env.example` to `.env`. Fill in the values for your authorized environment privately. See the [README environment table](README.md#environment-variables) for the 13 variable names in Aleen's proposed update.
 
 ```bash
 npm ci

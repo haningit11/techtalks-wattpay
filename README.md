@@ -62,7 +62,7 @@ The frontend and backend are part of one Next.js application. There is no separa
 
 ## Prerequisites
 
-- Node.js 24.x and npm
+- Node.js 24.x and npm (Node.js 24.x is the development and GitHub Actions baseline; Vercel supports it, but verify the project's version in Vercel Project Settings)
 - Git
 - A GitHub account with access to the repository
 - An authorized development Neon branch with the current migrations applied and its connection credentials
@@ -120,7 +120,7 @@ For detailed development setup and contribution guidance, see [CONTRIBUTING.md](
 
 ## Environment variables
 
-The committed [`.env.example`](.env.example) currently lists the database, authentication and original seed variables. The merged demo seed and E2E configuration also use the variables below; updates to `.env.example` are owned by Aleen. Provide values privately and never commit `.env`, `.env.local`, credentials, passwords, database URLs or secret values.
+Aleen's [PR #33](https://github.com/haningit11/techtalks-wattpay/pull/33) proposes updating [`.env.example`](.env.example) to contain all 13 environment variable names below. The current documentation branch still contains the original four-variable `.env.example`. Provide values privately and never commit `.env`, `.env.local`, credentials, passwords, database URLs or secret values.
 
 | Variable | Purpose |
 |---|---|
