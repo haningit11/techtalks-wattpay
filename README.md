@@ -13,9 +13,9 @@ WattPay is developed as part of the TechTalks project.
 | Team member | Responsibility |
 |---|---|
 | Hanin Idriss | Team leader; Collector workspace, security tests, admin/login polish, README, overview documentation, Screens and release |
-| Aya Hage | Demo seed, reconciliation, coverage matrix, Architecture page, balance tests in `tests/payments.test.ts`, and Routes, Home and Admin Bills polish |
+| Aya El Hage | Demo seed, reconciliation, coverage matrix, Architecture page, and Routes, Home and Admin Bills polish |
 | Aleen Amer | Portal and Subscribers polish; Vercel deployment and environment configuration |
-| Mohamad Hotait | Playwright, end-to-end tests, CI, payment balance checks in the Playwright core-loop E2E tests, and Reader polish |
+| Mohamad Hotait | Playwright, end-to-end tests, CI, balance tests in `tests/payments.test.ts`, payment balance checks in the Playwright core-loop E2E tests, and Reader polish |
 
 ## Features by role
 
@@ -202,12 +202,12 @@ techtalks-wattpay/
 │   ├── components/          # Feature and shared UI components
 │   ├── generated/prisma/    # Generated Prisma Client (do not edit)
 │   ├── lib/                 # Shared libraries, including Prisma
-│   ├── server/               # Server-side services and authorization
-│   ├── styles/               # Application styles
-│   ├── types/                # Shared TypeScript types
-│   ├── ui/                   # Shared UI primitives
-│   ├── auth.ts               # Auth.js configuration
-│   └── proxy.ts              # Protected-route proxy
+│   ├── server/              # Server-side services and authorization
+│   ├── styles/              # Application styles
+│   ├── types/               # Shared TypeScript types
+│   ├── ui/                  # Shared UI primitives
+│   ├── auth.ts              # Auth.js configuration
+│   └── proxy.ts             # Protected-route proxy
 ├── tests/                   # Vitest and Playwright tests
 ├── .github/workflows/       # GitHub Actions CI
 ├── prisma7.config.ts        # Prisma schema/migration/seed configuration
