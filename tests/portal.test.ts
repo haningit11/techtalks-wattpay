@@ -1,7 +1,7 @@
-
 // @vitest-environment jsdom
 
 import { createElement } from "react";
+import { renderToReadableStream } from "react-dom/server";
 import {
   afterEach,
   describe,
@@ -15,12 +15,28 @@ import {
   screen,
 } from "@testing-library/react";
 
+import Home from "@/app/page";
 import SubscriberBillHistory from "@/components/features/bills/SubscriberBillHistory";
 import SubscriberPaymentHistory from "@/components/features/payments/SubscriberPaymentHistory";
+
+const homePageMocks = vi.hoisted(() => ({
+  auth: vi.fn(),
+  connection: vi.fn(async () => {}),
+}));
+
+vi.mock("@/auth", () => ({
+  auth: homePageMocks.auth,
+}));
+
+vi.mock("next/server", () => ({
+  connection: homePageMocks.connection,
+}));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  homePageMocks.auth.mockReset();
+  homePageMocks.connection.mockClear();
 });
 
 function mockFetch(data: unknown, ok = true, status = ok ? 200 : 500) {
@@ -143,6 +159,7 @@ describe("Subscriber bill history", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("Unable to access bills.")).toBeTruthy();
   });
+
   it("shows an expired-session message and sign-in link for 401", async () => {
     mockFetch(
       {
@@ -278,6 +295,7 @@ describe("Subscriber payment history", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("Unable to access payments.")).toBeTruthy();
   });
+
   it("shows an expired-session message and sign-in link for 401", async () => {
     mockFetch(
       {
@@ -365,5 +383,24 @@ describe("Subscriber payment history", () => {
     await screen.findByText(/Receipt:\s*RCP-2026-001/);
 
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("Home page", () => {
+  it("shows the Sign in button to signed-out visitors", async () => {
+    homePageMocks.auth.mockResolvedValueOnce(null);
+
+    const stream = await renderToReadableStream(
+      createElement(Home)
+    );
+
+    await stream.allReady;
+
+    const html = await new Response(stream).text();
+
+    expect(homePageMocks.connection).toHaveBeenCalledOnce();
+    expect(homePageMocks.auth).toHaveBeenCalledOnce();
+    expect(html).toContain('href="/login"');
+    expect(html).toMatch(/>Sign in<\/a>/);
   });
 });
