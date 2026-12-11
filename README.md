@@ -13,9 +13,9 @@ WattPay is developed as part of the TechTalks project.
 | Team member | Responsibility |
 |---|---|
 | Hanin Idriss | Team leader; Collector workspace, security tests, admin/login polish, README, overview documentation, Screens and release |
-| Aya Hage | Demo seed and reconciliation, Routes and Home polish |
+| Aya Hage | Demo seed, reconciliation, coverage matrix, Architecture page, balance tests in `tests/payments.test.ts`, and Routes, Home and Admin Bills polish |
 | Aleen Amer | Portal and Subscribers polish; Vercel deployment and environment configuration |
-| Mohamad Hotait | Playwright, end-to-end tests and CI |
+| Mohamad Hotait | Playwright, end-to-end tests, CI, payment balance checks in the Playwright core-loop E2E tests, and Reader polish |
 
 ## Features by role
 
@@ -65,7 +65,7 @@ The frontend and backend are part of one Next.js application. There is no separa
 - Node.js 24.x and npm
 - Git
 - A GitHub account with access to the repository
-- An authorized Neon database branch and its connection credentials
+- An authorized development Neon branch with the current migrations applied and its connection credentials
 
 ## Quick start
 
@@ -98,13 +98,21 @@ The frontend and backend are part of one Next.js application. There is no separa
    npx prisma migrate deploy --config prisma7.config.ts
    ```
 
-6. Start the development server:
+6. For the normal Sprint 1 development seed, set `SEED_DEMO_PASSWORD` to a value of at least 12 characters and leave `ALLOW_DEMO_SEED` unset or set to a value other than `true`. Run the seed only against your authorized development database:
+
+   ```bash
+   npx prisma db seed --config prisma7.config.ts
+   ```
+
+   Do not seed a shared, demo, E2E or Production environment without explicit authorization.
+
+7. Start the development server:
 
    ```bash
    npm run dev
    ```
 
-7. Open [http://localhost:3000](http://localhost:3000).
+8. After the seed succeeds, open [http://localhost:3000/login](http://localhost:3000/login) and sign in with `operator@wattpay.local` and the configured `SEED_DEMO_PASSWORD`.
 
 Next.js also loads `.env.local` for local application settings. Prisma's `dotenv/config` does not automatically load `.env.local`; keep the values needed by Prisma CLI and the seed in `.env` or supply them through the process environment. Both files are local and must not be committed.
 
@@ -117,7 +125,7 @@ The committed [`.env.example`](.env.example) currently lists the database, authe
 | `DATABASE_URL` | Pooled PostgreSQL connection used by the application. |
 | `DIRECT_URL` | Direct, non-pooled PostgreSQL connection used by Prisma configuration, migrations and seeding. |
 | `AUTH_SECRET` | Auth.js session/signing secret. Use a distinct secret per environment. |
-| `SEED_DEMO_PASSWORD` | Password for the original Sprint 1 seed accounts when intentionally running that seed. |
+| `SEED_DEMO_PASSWORD` | Password for the original Sprint 1 seed accounts; at least 12 characters when seeding. |
 | `ALLOW_DEMO_SEED` | Explicit opt-in required by the extended demo-history seed. |
 | `DEMO_DATABASE_HOST` | Expected hostname of the dedicated demo Neon branch; no credentials. |
 | `DEMO_PASSWORD` | Password for the four extended demo accounts; never commit it. |
@@ -127,7 +135,7 @@ The committed [`.env.example`](.env.example) currently lists the database, authe
 | `E2E_TEST_PASSWORD` | Optional password for local E2E fixture accounts; used by the test fixtures. |
 | `AUTH_URL`, `AUTH_TRUST_HOST` | Auth.js URL and trusted-host settings used by CI and the local Playwright server; coordinate deployment values with the deployment owner. |
 
-The merged extended seed requires its demo variables in addition to the original seed password. Check the safety instructions in `prisma/seed.ts` before running any seed command. The CI workflow also injects its own test-only Auth.js URL/host settings; do not copy CI dummy values into a deployed environment.
+Normal Sprint 1 development seeding uses `SEED_DEMO_PASSWORD` and does not require the extended demo-history variables. The extended demo-history seed additionally requires `ALLOW_DEMO_SEED=true`, `DEMO_DATABASE_HOST` and `DEMO_PASSWORD`, with `DATABASE_URL` and `DIRECT_URL` both targeting the approved demo database. Check the safety instructions in `prisma/seed.ts` before running any seed command. The CI workflow also injects its own test-only Auth.js URL/host settings; do not copy CI dummy values into a deployed environment.
 
 ### Database safety
 
@@ -196,7 +204,10 @@ techtalks-wattpay/
 │   ├── lib/                 # Shared libraries, including Prisma
 │   ├── server/               # Server-side services and authorization
 │   ├── styles/               # Application styles
-│   └── ui/                   # Shared UI primitives
+│   ├── types/                # Shared TypeScript types
+│   ├── ui/                   # Shared UI primitives
+│   ├── auth.ts               # Auth.js configuration
+│   └── proxy.ts              # Protected-route proxy
 ├── tests/                   # Vitest and Playwright tests
 ├── .github/workflows/       # GitHub Actions CI
 ├── prisma7.config.ts        # Prisma schema/migration/seed configuration
