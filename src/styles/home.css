@@ -27,6 +27,12 @@
   padding-inline: clamp(1.25rem, 4vw, 4rem);
 }
 
+/* Sections reached from the navigation links */
+#lebanon,
+#features {
+  scroll-margin-top: 1.5rem;
+}
+
 .home-eyebrow {
   color: var(--color-teal);
   font-size: var(--text-sm);
@@ -131,8 +137,8 @@
 }
 
 .home-nav-links {
-  display: none;
-  gap: 2rem;
+  display: flex;
+  gap: clamp(1rem, 3vw, 2rem);
 }
 
 .home-nav-links a {
@@ -697,10 +703,6 @@
 ========================================================= */
 
 @media (min-width: 700px) {
-  .home-nav-links {
-    display: flex;
-  }
-
   .home-feature-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -797,6 +799,18 @@
 @media (max-width: 480px) {
   .home-cta {
     width: 100%;
+  }
+
+  .home-stage {
+    height: 25rem;
+  }
+
+  .home-map {
+    max-width: 85vw;
+  }
+
+  .home-map-label {
+    font-size: 24px;
   }
 
   .home-footer {
