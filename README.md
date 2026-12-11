@@ -116,6 +116,8 @@ The frontend and backend are part of one Next.js application. There is no separa
 
 Next.js also loads `.env.local` for local application settings. Prisma's `dotenv/config` does not automatically load `.env.local`; keep the values needed by Prisma CLI and the seed in `.env` or supply them through the process environment. Both files are local and must not be committed.
 
+For detailed development setup and contribution guidance, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Environment variables
 
 The committed [`.env.example`](.env.example) currently lists the database, authentication and original seed variables. The merged demo seed and E2E configuration also use the variables below; updates to `.env.example` are owned by Aleen. Provide values privately and never commit `.env`, `.env.local`, credentials, passwords, database URLs or secret values.
