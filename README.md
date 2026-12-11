@@ -120,7 +120,7 @@ For detailed development setup and contribution guidance, see [CONTRIBUTING.md](
 
 ## Environment variables
 
-Aleen's [PR #33](https://github.com/haningit11/techtalks-wattpay/pull/33) proposes updating [`.env.example`](.env.example) to contain all 13 environment variable names below. The current documentation branch still contains the original four-variable `.env.example`. Provide values privately and never commit `.env`, `.env.local`, credentials, passwords, database URLs or secret values.
+The environment-variable table below documents the variables used across the WattPay application, authentication, development and demo seeding, and E2E testing. The `.env.example` file provides safe placeholder values. Refer to the table to understand which variables are required for each workflow, and keep the example file synchronized with the documented configuration.
 
 | Variable | Purpose |
 |---|---|
