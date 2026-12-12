@@ -32,6 +32,7 @@ import {
   VisitStatusBadge,
   type SubmissionFeedback,
 } from "@/components/features/readings/ReadingStatus";
+import { LogoutButton } from "@/components/auth/LogoutButton";
 
 interface ReaderWorkspaceProps {
   initialData: ReaderWorkspaceData;
@@ -234,13 +235,19 @@ export default function ReaderWorkspace({
           <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">WattPay</p>
         </div>
 
-        <div className="ml-3 flex shrink-0 items-center gap-3 sm:gap-4">
-          <span className="reader-online-indicator">
-            <span className="reader-online-indicator__dot" />
-            <span>Live</span>
-          </span>
-          <Avatar name={readerName} size="sm" />
-        </div>
+        <div className="reader-header-actions">
+  <span className="reader-online-indicator">
+    <span className="reader-online-indicator__dot" />
+    <span>Live</span>
+  </span>
+
+  <Avatar name={readerName} size="sm" />
+
+  <LogoutButton className="reader-logout" />
+</div>
+
+
+
       </header>
 
       <main className="mx-auto w-full max-w-[1440px] space-y-6 p-4 sm:space-y-8 sm:p-6 lg:p-8">

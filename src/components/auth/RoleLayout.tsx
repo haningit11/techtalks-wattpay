@@ -24,13 +24,12 @@ async function AuthorizedArea({ children, role, renderAuthorized }: RoleLayoutPr
   }
 
   if (renderAuthorized) return renderAuthorized(user, children);
-
+if (role === "METER_READER") return children;
   return (
     <>
-      <header className="wp-container" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "1rem" }}>
-        <span className="wp-text-secondary wp-text-small">Signed in as {user.fullName}</span>
-        <LogoutButton />
-      </header>
+<header className="wp-container wp-role-header">
+  <LogoutButton />
+</header>
       {children}
     </>
   );

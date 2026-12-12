@@ -358,7 +358,13 @@ p {
   padding: var(--spacing-card);
   border-bottom: 1px solid var(--color-border);
 }
-
+.wp-role-header {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding-top: 1rem;
+  margin-bottom: 1rem;
+}
 .wp-card-body {
   padding: var(--spacing-card);
 }
