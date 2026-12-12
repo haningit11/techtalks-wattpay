@@ -45,62 +45,75 @@ export default function SubscriberPaymentHistory() {
   const [payments, setPayments] = useState<SubscriberPayment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+const [errorStatus, setErrorStatus] = useState<number | null>(null);
+const [retryCount, setRetryCount] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
+useEffect(() => {
+  const controller = new AbortController();
 
-    async function fetchPayments() {
-      try {
-        setIsLoading(true);
-        setError(null);
+  async function fetchPayments() {
+    try {
+      setIsLoading(true);
+      setError(null);
+      setErrorStatus(null);
 
-        const response = await fetch("/api/payments", {
-          method: "GET",
-          headers: {
-            Accept: "application/json",
-          },
-          cache: "no-store",
-          signal: controller.signal,
-        });
+      const response = await fetch("/api/payments", {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: controller.signal,
+      });
 
-        const result: PaymentsResponse | null = await response
-          .json()
-          .catch(() => null);
+      const result: PaymentsResponse | null = await response
+        .json()
+        .catch(() => null);
 
-        if (!response.ok || !result?.success) {
-          throw new Error(
-            result?.error?.message ?? "Unable to load your payments."
-          );
-        }
+      if (response.status === 401) {
+        setError("Your session has expired. Please sign in again.");
+        setErrorStatus(401);
+        return;
+      }
 
-        if (!Array.isArray(result.data)) {
-          throw new Error(
-            "The server returned an invalid payments response."
-          );
-        }
+      if (response.status === 403) {
+        setError("You don't have permission to view these payments.");
+        setErrorStatus(403);
+        return;
+      }
 
-        setPayments(result.data);
-      } catch (err) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Something went wrong while loading your payments."
+      if (!response.ok || !result?.success) {
+        throw new Error(
+          result?.error?.message ?? "Unable to load your payments. Please try again.",
         );
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
+      }
+
+      if (!Array.isArray(result.data)) {
+        throw new Error("The server returned an invalid payments response.");
+      }
+
+      setPayments(result.data);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while loading your payments.",
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoading(false);
       }
     }
+  }
 
-    fetchPayments();
+  fetchPayments();
 
-    return () => controller.abort();
-  }, []);
+  return () => controller.abort();
+}, [retryCount]);
 
   if (isLoading) {
     return (
@@ -123,20 +136,37 @@ export default function SubscriberPaymentHistory() {
   }
 
   if (error) {
-    return (
-      <div
-        role="alert"
-        className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800"
-      >
-        <div className="flex items-center gap-2 font-semibold">
-          <AlertCircle size={18} aria-hidden="true" />
-          Unable to load payment history
-        </div>
-
-        <p className="mt-2 text-sm">{error}</p>
+  return (
+    <div
+      role="alert"
+      className="rounded-xl border border-red-200 bg-red-50 p-5 text-red-800"
+    >
+      <div className="flex items-center gap-2 font-semibold">
+        <AlertCircle size={18} aria-hidden="true" />
+        Unable to load payment history
       </div>
-    );
-  }
+
+      <p className="mt-2 text-sm">{error}</p>
+
+      {errorStatus === 401 ? (
+        <a
+          href="/login"
+          className="mt-4 inline-flex text-sm font-semibold underline"
+        >
+          Sign in again
+        </a>
+      ) : errorStatus === 403 ? null : (
+        <button
+          type="button"
+          onClick={() => setRetryCount((count) => count + 1)}
+          className="mt-4 rounded-lg border border-current px-4 py-2 text-sm font-medium hover:bg-red-100"
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
 
   if (payments.length === 0) {
     return (

@@ -8,13 +8,32 @@ import Alert from "@/ui/components/feedback/Alert";
 import SubscriberForm, { validateSubscriber, type SubscriberValues, type SubscriberErrors, type PlaceState, type Place } from "@/components/features/subscribers/SubscriberForm";
 import SubscriberTable from "@/components/features/subscribers/SubscriberTable";
 import SubscriberDetails, { type SubscriptionSummary } from "@/components/features/subscribers/SubscriberDetails";
-import { subscriberRequest, type Subscriber } from "@/components/features/subscribers/subscriber-client";
+import {
+  subscriberRequest,
+  SubscriberRequestError,
+  type Subscriber,
+} from "@/components/features/subscribers/subscriber-client";
 import SubscriptionForm, { loadSubscriptionTariffs, subscriptionBillingMonth, type SubscriptionValues, type SubscriptionErrors, type TariffOptionsState } from "@/components/features/subscribers/SubscriptionForm";
 import SubscriberAccountForm, { validateSubscriberAccount, type SubscriberAccountValues, type SubscriberAccountErrors } from "@/components/features/subscribers/SubscriberAccountForm";
 
 import { completeOnboarding, emptyOnboardingValues, submitOnboarding } from "@/components/features/subscribers/onboarding-client";
 
 const emptyCustomer: SubscriberValues = { fullName: "", phoneNumber: "", address: "", buildingId: "", routeId: "" };
+function getSubscriberErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof SubscriberRequestError) {
+    if (error.status === 401) {
+      return "Your session has expired. Please sign in again.";
+    }
+
+    if (error.status === 403) {
+      return "You don't have permission to manage subscribers.";
+    }
+
+    return error.message;
+  }
+
+  return error instanceof Error ? error.message : fallback;
+}
 
 export default function SubscriberManagementPage() {
   const [open, setOpen] = useState(false);
@@ -30,7 +49,9 @@ export default function SubscriberManagementPage() {
   const [listLoading, setListLoading] = useState(true);
   const listRequest = useRef(0);
   const [listFailed, setListFailed] = useState(false);
-  const [error, setError] = useState("");
+const [listError, setListError] = useState("");
+const [listErrorStatus, setListErrorStatus] = useState<number | null>(null);
+const [error, setError] = useState("");
   const [editing, setEditing] = useState<Subscriber | null>(null);
   const [errors, setErrors] = useState<SubscriberErrors>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -38,23 +59,94 @@ export default function SubscriberManagementPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [subscriptions, setSubscriptions] = useState<{ kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; data: SubscriptionSummary[] }>({ kind: "loading" });
   async function refreshList() {
-    const requestId = ++listRequest.current;
-    setListLoading(true);
-    try { const data = await subscriberRequest<Subscriber[]>("/api/subscribers"); if (requestId === listRequest.current) { setSubscribers(data); setListFailed(false); setError(""); } }
-    catch (e) { if (requestId === listRequest.current) { setListFailed(true); setError(e instanceof Error ? e.message : "Unable to load subscribers."); } }
-    finally { if (requestId === listRequest.current) setListLoading(false); }
+  const requestId = ++listRequest.current;
+  setListLoading(true);
+
+  try {
+    const data = await subscriberRequest<Subscriber[]>("/api/subscribers");
+
+    if (requestId === listRequest.current) {
+      setSubscribers(data);
+      setListFailed(false);
+      setListError("");
+      setListErrorStatus(null);
+    }
+  } catch (e) {
+    if (requestId === listRequest.current) {
+      setListFailed(true);
+      setListError(
+        getSubscriberErrorMessage(e, "Unable to load subscribers."),
+      );
+      setListErrorStatus(
+        e instanceof SubscriberRequestError ? e.status : null,
+      );
+    }
+  } finally {
+    if (requestId === listRequest.current) {
+      setListLoading(false);
+    }
   }
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.all([subscriberRequest<Place[]>("/api/buildings", { signal: controller.signal }), subscriberRequest<Place[]>("/api/routes", { signal: controller.signal })])
-      .then(([buildings, routes]) => setPlaces({ kind: "ready", buildings, routes }))
-      .catch((e) => { if (!controller.signal.aborted) setPlaces({ kind: "error", message: e instanceof Error ? e.message : "Unable to load buildings and routes." }); });
-    const requestId = ++listRequest.current;
-    subscriberRequest<Subscriber[]>("/api/subscribers", { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted && requestId === listRequest.current) setSubscribers(data); }).catch((e) => { if (!controller.signal.aborted && requestId === listRequest.current) { setListFailed(true); setError(e instanceof Error ? e.message : "Unable to load subscribers."); } })
-      .finally(() => { if (!controller.signal.aborted && requestId === listRequest.current) setListLoading(false); });
-    return () => controller.abort();
-  }, []);
+}
+
+useEffect(() => {
+  const controller = new AbortController();
+
+  Promise.all([
+    subscriberRequest<Place[]>("/api/buildings", {
+      signal: controller.signal,
+    }),
+    subscriberRequest<Place[]>("/api/routes", {
+      signal: controller.signal,
+    }),
+  ])
+    .then(([buildings, routes]) => {
+      setPlaces({ kind: "ready", buildings, routes });
+    })
+    .catch((e) => {
+      if (!controller.signal.aborted) {
+        setPlaces({
+          kind: "error",
+          message: getSubscriberErrorMessage(
+            e,
+            "Unable to load buildings and routes.",
+          ),
+        });
+      }
+    });
+
+  const requestId = ++listRequest.current;
+
+  subscriberRequest<Subscriber[]>("/api/subscribers", {
+    signal: controller.signal,
+  })
+    .then((data) => {
+      if (!controller.signal.aborted && requestId === listRequest.current) {
+        setSubscribers(data);
+        setListFailed(false);
+        setListError("");
+        setListErrorStatus(null);
+      }
+    })
+    .catch((e) => {
+      if (!controller.signal.aborted && requestId === listRequest.current) {
+        setListFailed(true);
+        setListError(
+          getSubscriberErrorMessage(e, "Unable to load subscribers."),
+        );
+        setListErrorStatus(
+          e instanceof SubscriberRequestError ? e.status : null,
+        );
+      }
+    })
+    .finally(() => {
+      if (!controller.signal.aborted && requestId === listRequest.current) {
+        setListLoading(false);
+      }
+    });
+
+  return () => controller.abort();
+}, []);
+
   async function viewSubscriber(subscriber: Subscriber) {
     setDetailLoading(true); setDetails(null); setError("");
     try {
@@ -163,11 +255,51 @@ export default function SubscriberManagementPage() {
       </div>
     </CardContent></Card>}
     <Card><CardContent><h2 className="text-xl">Subscribers</h2>
-      {error && <div className="mt-4"><Alert variant="danger" message={error} /></div>}
+     {error && (
+  <div className="mt-4">
+    <Alert variant="danger" message={error} />
+  </div>
+)}
+
+{listError && (
+  <div className="mt-4 space-y-3">
+    <Alert variant="danger" message={listError} />
+
+    {listErrorStatus === 401 ? (
+      <a
+        href="/login"
+        className="inline-flex text-sm font-medium underline"
+      >
+        Sign in again
+      </a>
+    ) : listErrorStatus === 403 ? null : (
+      <Button variant="secondary" onClick={refreshList}>
+        Retry loading subscribers
+      </Button>
+    )}
+  </div>
+)}
       {accountTarget && <div className="mt-5 space-y-4"><h3 className="text-lg">Add login for {accountTarget.fullName}</h3><SubscriberAccountForm value={account} onChange={setAccount} errors={accountErrors} disabled={!!busyId} /><div className="flex gap-3"><Button onClick={createAccount} loading={!!busyId}>Create account</Button><Button variant="secondary" disabled={!!busyId} onClick={() => { setAccountTarget(null); setAccount({ email: "", password: "", confirmPassword: "" }); }}>Cancel</Button></div></div>}
       {editing && <div className="mt-5 space-y-4"><h3 className="text-lg">Edit subscriber</h3><SubscriberForm value={customer} onChange={setCustomer} places={places} errors={errors} loading={!!busyId} currentRoute={editing.route} /><div className="flex gap-3"><Button onClick={saveSubscriber} loading={!!busyId} disabled={places.kind !== "ready"}>Save changes</Button><Button variant="secondary" disabled={!!busyId} onClick={() => { setEditing(null); setCustomer(emptyCustomer); }}>Cancel</Button></div></div>}
       {detailLoading && !details && <p role="status">Loading subscriber details...</p>}
       {details && <div className="mt-5"><SubscriberDetails subscriber={details} subscriptions={subscriptions} onClose={() => setDetails(null)} /></div>}
-      <div className="mt-5 border-t border-[var(--color-border)]">{listFailed ? <Button variant="secondary" onClick={refreshList}>Retry loading subscribers</Button> : <SubscriberTable subscribers={subscribers} loading={listLoading} busyId={busyId || (detailLoading || registering ? "details" : null)} onView={viewSubscriber} onEdit={editSubscriber} onDeactivate={deactivate} onAccount={(subscriber) => { setAccountTarget(subscriber); setAccount({ email: "", password: "", confirmPassword: "" }); setAccountErrors({}); setError(""); }} />}</div></CardContent></Card>
+      <div className="mt-5 border-t border-[var(--color-border)]">
+  {!listFailed && (
+    <SubscriberTable
+      subscribers={subscribers}
+      loading={listLoading}
+      busyId={busyId || (detailLoading || registering ? "details" : null)}
+      onView={viewSubscriber}
+      onEdit={editSubscriber}
+      onDeactivate={deactivate}
+      onAccount={(subscriber) => {
+        setAccountTarget(subscriber);
+        setAccount({ email: "", password: "", confirmPassword: "" });
+        setAccountErrors({});
+        setError("");
+      }}
+    />
+  )}
+</div></CardContent></Card>
   </main>;
 }
