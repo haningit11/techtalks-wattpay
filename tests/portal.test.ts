@@ -400,7 +400,9 @@ describe("Home page", () => {
 
     expect(homePageMocks.connection).toHaveBeenCalledOnce();
     expect(homePageMocks.auth).toHaveBeenCalledOnce();
-    expect(html).toContain('href="/login"');
-    expect(html).toMatch(/>Sign in<\/a>/);
+
+    expect(html).toMatch(
+      /<a\b[^>]*href="\/login"[^>]*>[\s\S]*?Sign in[\s\S]*?<\/a>/
+    );
   });
 });
