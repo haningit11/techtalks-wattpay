@@ -121,6 +121,7 @@
 .home-hero-glow {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   z-index: -1;
   background:
     radial-gradient(ellipse 45% 55% at 78% 55%, rgb(13 148 136 / 0.22), transparent 70%),
@@ -130,6 +131,8 @@
 /* Navigation */
 
 .home-nav {
+  position: relative;
+  z-index: 5;
   display: flex;
   width: 100%;
   align-items: center;
@@ -230,6 +233,7 @@
 
 .home-stage {
   position: relative;
+  pointer-events: none;
   width: 100%;
   max-width: 38rem;
   height: clamp(22rem, 72svh, 36rem);
