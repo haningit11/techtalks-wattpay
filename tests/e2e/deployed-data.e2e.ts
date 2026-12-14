@@ -273,15 +273,19 @@ test.describe.serial("Deployed demo data verification (read-only)", () => {
     ).toBeHidden({ timeout: 30_000 });
 
     await expect(page.getByText("2 assigned routes")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Route A/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Route C/i })).toBeVisible();
+    const routeCard = (routeName: string) =>
+      page.getByRole("button", {
+        name: new RegExp(`${routeName}\\s+Subscribers with available bills`, "i"),
+      });
+    await expect(routeCard("Route A")).toBeVisible();
+    await expect(routeCard("Route C")).toBeVisible();
     await expect(page.getByRole("button", { name: /Route B/i })).toHaveCount(0);
 
     const searchBox = page.getByRole("searchbox", {
       name: "Search subscribers in selected route",
     });
 
-    await page.getByRole("button", { name: /Route A/i }).click();
+    await routeCard("Route A").click();
     await searchBox.fill("Ali Haddad");
     await page
       .getByRole("button", { name: /Ali Haddad.*Subscriber ID/i })
@@ -302,7 +306,7 @@ test.describe.serial("Deployed demo data verification (read-only)", () => {
     await expect(page.getByText("No subscribers found")).toBeVisible();
 
     await searchBox.fill("");
-    await page.getByRole("button", { name: /Route C/i }).click();
+    await routeCard("Route C").click();
     await expect(
       page.getByRole("heading", { name: "Route C" }),
     ).toBeVisible();
