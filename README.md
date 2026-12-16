@@ -6,7 +6,7 @@ WattPay is a web-based electricity billing and payment management system for pri
 
 WattPay is developed as part of the TechTalks project.
 
-> **Release status:** Production deployment is live and verified. Final release rehearsal, documentation review and release sign-off remain pending.
+> **Release status:** Production deployment is live. Initial deployment smoke checks passed; authenticated role verification and final release sign-off remain pending.
 
 ## Project team
 
