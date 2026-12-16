@@ -263,5 +263,18 @@ The remaining release material is being prepared in the project workspace. Add i
 
 The MVP focuses on the core meter-reading-to-billing-to-payment workflow. Online card/bank payments, automated email/SMS/WhatsApp notifications, WhatsApp sharing, map views and other stretch items are not part of the mandatory release scope. Receipts are printed through the browser; a PDF-download feature is not included.
 ---
+## Release status
+
+WattPay v1.0 has not been formally released or tagged yet.
+
+The release tag should be created on the final verified `main` commit only after the following conditions are satisfied:
+
+- Second release rehearsal completed.
+- Backup video recorded.
+- GitHub Actions CI is green.
+- Demo database reconciliation reports zero mismatches.
+- README setup instructions verified from a fresh clone.
+- Required Jira release evidence completed.
+- Final team documentation review and release sign-off completed.
 
 **WattPay — Powering smarter electricity management. ⚡**
