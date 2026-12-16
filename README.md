@@ -6,7 +6,7 @@ WattPay is a web-based electricity billing and payment management system for pri
 
 WattPay is developed as part of the TechTalks project.
 
-> **Release status:** Sprint 4 documentation draft. The production URL and final release evidence will be added after deployment verification and the release rehearsal.
+> **Release status:** Production deployment is live. Initial deployment smoke checks passed; authenticated role verification and final release sign-off remain pending.
 
 ## Project team
 
@@ -143,7 +143,7 @@ Normal Sprint 1 development seeding uses `SEED_DEMO_PASSWORD` and does not requi
 
 - Use only your assigned development branch for ordinary local work.
 - Playwright must use the dedicated `e2e` branch through `E2E_DATABASE_URL`.
-- The Vercel production deployment is intended to use the dedicated `demo` Neon branch with synthetic demonstration data only; this must be verified before treating the live environment as ready.
+- The Vercel Production deployment uses the approved dedicated `demo` Neon branch with synthetic demonstration data. Database seeding and changes must follow the safety checks documented in `prisma/seed.ts`.
 - Never run E2E tests against the demo/production database.
 - Never run `prisma migrate reset` or `prisma db push` against established shared or live environments.
 - The approved migration command is `npx prisma migrate deploy --config prisma7.config.ts`, coordinated by the database maintainer.
@@ -167,7 +167,9 @@ Normal Sprint 1 development seeding uses `SEED_DEMO_PASSWORD` and does not requi
 | `npx prisma migrate deploy --config prisma7.config.ts` | Apply committed migrations, only when approved. |
 | `npx prisma db seed --config prisma7.config.ts` | Run the seed only when requested and against an authorized database. |
 
-For local E2E runs, set `E2E_DATABASE_URL` to the isolated E2E database and install Chromium before running `npm run test:e2e`. Playwright starts the local application against that database. When `E2E_BASE_URL` is set, Playwright targets that address and does not start the local application; the current fixture-based auth and core-loop suites skip remote targets. A deployed-data check is not yet present in this branch, so setting the URL alone does not verify the live application.
+For local E2E runs, set `E2E_DATABASE_URL` to the isolated E2E database and install Chromium before running `npm run test:e2e`. Playwright starts the local application against that database.
+
+When `E2E_BASE_URL` is set, Playwright targets the specified deployed application and does not start a local server. The fixture-based authentication and core-loop E2E suites skip remote targets. The deployed-data suite (`tests/e2e/deployed-data.e2e.ts`) uses `DEMO_PASSWORD` to authenticate the four synthetic demo accounts and verify their role-specific access across desktop and phone projects. It is designed to remain read-only and checks for unexpected non-GET API requests.
 
 ## Demo accounts
 
@@ -189,7 +191,7 @@ The extended demonstration seed defines four additional accounts:
 | Payment Collector | `demo.collector@wattpay.test` |
 | Subscriber | `demo.subscriber@wattpay.test` |
 
-Passwords are supplied through environment variables and are intentionally not published here. Ask the authorized team member through a private channel. The extended demo seed is merged; run it only when requested and after the database safety preflight has been approved.
+Passwords are supplied through environment variables and are intentionally not published here. Ask the authorized team member through a private channel. The extended demo-seed implementation is merged into main; run it only when requested and after the database safety preflight has been approved.
 
 ## Application structure
 
@@ -222,17 +224,25 @@ techtalks-wattpay/
 
 - Work on a feature branch and open a pull request to `main`.
 - Keep changes within the files assigned to you.
-- PRs require review and passing required CI checks before merge.
-- The protected `main` branch is the integration branch.
+- Pull Requests targeting `main` follow the team's peer-review process and should have passing CI checks before merging.
+- The `main` branch is the shared integration branch used for reviewed and merged project changes.
 - CI runs lint, TypeScript, Vitest, production build and Playwright E2E checks.
 - Playwright separates `*.e2e.ts` tests from Vitest and uses dedicated E2E data.
 - After the Sprint 4 feature freeze, merge only tests, defect fixes, documentation, visual polish and demo preparation; behavior changes require explicit approval.
 
 ## Deployment
 
-**Production URL:** Pending Aleen's verified Vercel deployment and the URL recorded in Jira (Sprint 4 deployment task 6.4). Add the exact HTTPS URL here after the production deployment is Ready and verified.
+**Production URL:** https://wattpay.vercel.app
 
-The live deployment must be built from merged `main` and use the approved synthetic demo Neon branch. Preview/E2E must remain isolated from demo/production data. Production environment variables and migrations are managed by the deployment owner; do not add or change production secrets without authorization.
+WattPay is deployed on Vercel. The Production deployment completed successfully, and the deployment owner verified that the homepage and login page load correctly, protected application routes redirect unauthenticated users, and the Production `AUTH_URL` is configured correctly.
+
+The Preview deployment also completed its build successfully.
+
+Production environment variables and deployment configuration are managed by the deployment owner. Production uses the approved Neon demo database branch containing synthetic demonstration data.
+
+For deployed-data verification, use `E2E_BASE_URL=https://wattpay.vercel.app` with the authorized `DEMO_PASSWORD` supplied through the local environment or an approved secret store. Never commit passwords or production credentials.
+
+The deployed-data Playwright suite performs read-only business-data verification across all four application roles on desktop and phone. Standard CI leaves `E2E_BASE_URL` unset, so these deployed-data checks are skipped unless explicitly configured.
 
 ## Project documentation
 
@@ -252,11 +262,19 @@ The remaining release material is being prepared in the project workspace. Add i
 ## Scope and known limitations
 
 The MVP focuses on the core meter-reading-to-billing-to-payment workflow. Online card/bank payments, automated email/SMS/WhatsApp notifications, WhatsApp sharing, map views and other stretch items are not part of the mandatory release scope. Receipts are printed through the browser; a PDF-download feature is not included.
-
+---
 ## Release status
 
-WattPay v1.0 is not tagged yet. The tag must be created on the final verified `main` commit only after the second rehearsal, backup video, green CI, zero-mismatch demo reconciliation, fresh-clone README check and completed Jira release evidence.
+WattPay v1.0 has not been formally released or tagged yet.
 
----
+The release tag should be created on the final verified `main` commit only after the following conditions are satisfied:
+
+- Second release rehearsal completed.
+- Backup video recorded.
+- GitHub Actions CI is green.
+- Demo database reconciliation reports zero mismatches.
+- README setup instructions verified from a fresh clone.
+- Required Jira release evidence completed.
+- Final team documentation review and release sign-off completed.
 
 **WattPay — Powering smarter electricity management. ⚡**
